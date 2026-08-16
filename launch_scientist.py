@@ -134,6 +134,8 @@ def worker(
 ):
     os.environ["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
     print(f"Worker {gpu_id} started.")
+    worker_failed = False
+
     while True:
         idea = queue.get()
         if idea is None:
@@ -151,7 +153,14 @@ def worker(
             log_file=True,
         )
         print(f"Completed idea: {idea['Name']}, Success: {success}")
+
+        if not success:
+            worker_failed = True
+
     print(f"Worker {gpu_id} finished.")
+
+    if worker_failed:
+        raise SystemExit(1)
 
 
 def do_idea(
@@ -352,7 +361,7 @@ def do_idea(
             log.close()
 
 
-if __name__ == "__main__":
+def main():
     args = parse_arguments()
 
     # Check available GPUs and adjust parallel processes if necessary
@@ -396,67 +405,89 @@ if __name__ == "__main__":
 
     novel_ideas = [idea for idea in ideas if idea["novel"]]
 
-print(
-    f"Generated {len(ideas)} ideas, "
-    f"{len(novel_ideas)} were marked novel."
-)
-# novel_ideas = list(reversed(novel_ideas))
+    print(
+        f"Generated {len(ideas)} ideas, "
+        f"{len(novel_ideas)} were marked novel."
+    )
+    # novel_ideas = list(reversed(novel_ideas))
 
-if args.parallel > 0:
-    print(f"Running {args.parallel} parallel processes")
-    queue = multiprocessing.Queue()
-    for idea in novel_ideas:
-        queue.put(idea)
+    if args.parallel > 0:
+        print(f"Running {args.parallel} parallel processes")
+        queue = multiprocessing.Queue()
+        for idea in novel_ideas:
+            queue.put(idea)
 
-    processes = []
-    for i in range(args.parallel):
-        gpu_id = available_gpus[i % len(available_gpus)]
-        p = multiprocessing.Process(
-            target=worker,
-            args=(
-                queue,
-                base_dir,
-                results_dir,
-                args.model,
-                client,
-                client_model,
-                args.writeup,
-                args.improvement,
-                gpu_id,
-                args,
-            ),
-        )
-        p.start()
-        time.sleep(150)
-        processes.append(p)
-
-    # Signal workers to exit
-    for _ in range(args.parallel):
-        queue.put(None)
-
-    for p in processes:
-        p.join()
-
-    print("All parallel processes completed.")
-else:
-    for idea in novel_ideas:
-        print(f"Processing idea: {idea['Name']}")
-        try:
-            success = do_idea(
-                base_dir,
-                results_dir,
-                idea,
-                args.model,
-                client,
-                client_model,
-                args.writeup,
-                args.improvement,
-                args,
+        processes = []
+        for i in range(args.parallel):
+            gpu_id = available_gpus[i % len(available_gpus)]
+            process = multiprocessing.Process(
+                target=worker,
+                args=(
+                    queue,
+                    base_dir,
+                    results_dir,
+                    args.model,
+                    client,
+                    client_model,
+                    args.writeup,
+                    args.improvement,
+                    gpu_id,
+                    args,
+                ),
             )
-            print(f"Completed idea: {idea['Name']}, Success: {success}")
-        except Exception as e:
-            print(f"Failed to evaluate idea {idea['Name']}: {str(e)}")
-            import traceback
-            print(traceback.format_exc())
+            process.start()
+            time.sleep(150)
+            processes.append(process)
 
-print("All ideas evaluated.")
+        # Signal workers to exit
+        for _ in range(args.parallel):
+            queue.put(None)
+
+        for process in processes:
+            process.join()
+
+        failed_processes = [
+            process
+            for process in processes
+            if process.exitcode != 0
+        ]
+
+        if failed_processes:
+            exit_codes = [
+                process.exitcode
+                for process in failed_processes
+            ]
+            print(
+                "Parallel execution failed; worker exit codes: "
+                f"{exit_codes}",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+
+        print("All parallel processes completed successfully.")
+    else:
+        for idea in novel_ideas:
+            print(f"Processing idea: {idea['Name']}")
+            try:
+                success = do_idea(
+                    base_dir,
+                    results_dir,
+                    idea,
+                    args.model,
+                    client,
+                    client_model,
+                    args.writeup,
+                    args.improvement,
+                    args,
+                )
+                print(f"Completed idea: {idea['Name']}, Success: {success}")
+            except Exception as e:
+                print(f"Failed to evaluate idea {idea['Name']}: {str(e)}")
+                import traceback
+                print(traceback.format_exc())
+
+    print("All ideas evaluated.")
+
+
+if __name__ == "__main__":
+    main()
