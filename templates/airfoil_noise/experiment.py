@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import tempfile
 
 import numpy as np
 from ucimlrepo import fetch_ucirepo
@@ -28,11 +29,6 @@ parser.add_argument(
     type=str,
     default="run_0",
 )
-parser.add_argument(
-    "--final-eval",
-    action="store_true",
-    help="Explicitly execute the one-time final test evaluation.",
-)
 args = parser.parse_args()
 
 
@@ -50,15 +46,120 @@ DATASET_ID = 291
 SPLIT_SEED = 42
 MODEL_SEEDS = [0, 1, 2, 3, 4]
 FINAL_RUN_NAME = "run_5"
+FINAL_EVALUATION_STATE_FILENAME = "FINAL_EVALUATION_STATE.json"
 
-current_run_name = os.path.basename(
-    os.path.normpath(args.out_dir)
-)
+def normalized_run_name(out_dir):
+    return os.path.basename(
+        os.path.normpath(out_dir)
+    )
 
-is_final_evaluation = (
-    args.final_eval
-    or current_run_name == FINAL_RUN_NAME
-)
+
+def is_final_run(out_dir):
+    return normalized_run_name(out_dir) == FINAL_RUN_NAME
+
+
+current_run_name = normalized_run_name(args.out_dir)
+is_final_evaluation = is_final_run(args.out_dir)
+
+
+def final_evaluation_state_path(project_root):
+    return os.path.join(
+        project_root,
+        FINAL_EVALUATION_STATE_FILENAME,
+    )
+
+
+def final_evaluation_state(status):
+    return {
+        "status": status,
+        "final_run_name": FINAL_RUN_NAME,
+        "dataset_id": DATASET_ID,
+        "split_seed": SPLIT_SEED,
+    }
+
+
+def fsync_directory(path):
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    descriptor = os.open(path, flags)
+
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def describe_existing_final_state(state_path):
+    try:
+        with open(state_path, encoding="utf-8") as file:
+            state = json.load(file)
+    except (OSError, json.JSONDecodeError):
+        return "unreadable or incomplete"
+
+    status = state.get("status")
+
+    if status in {"started", "completed"}:
+        return status
+
+    return "unrecognized"
+
+
+def acquire_final_evaluation_state(project_root):
+    state_path = final_evaluation_state_path(project_root)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+
+    try:
+        descriptor = os.open(state_path, flags, 0o600)
+    except FileExistsError as error:
+        status = describe_existing_final_state(state_path)
+        raise RuntimeError(
+            "Final evaluation is blocked because "
+            f"{FINAL_EVALUATION_STATE_FILENAME} already exists "
+            f"with status '{status}'. Recovery requires explicit "
+            "human intervention; the state is never reset automatically."
+        ) from error
+
+    state = final_evaluation_state("started")
+
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+            json.dump(state, file, indent=2)
+            file.write("\n")
+            file.flush()
+            os.fsync(file.fileno())
+
+        fsync_directory(project_root)
+    except BaseException:
+        # The exclusively created file intentionally remains in place. Even
+        # an incomplete state must block another final-evaluation attempt.
+        raise
+
+    return state_path
+
+
+def complete_final_evaluation_state(state_path):
+    project_root = os.path.dirname(state_path)
+    completed_state = final_evaluation_state("completed")
+    descriptor, temporary_path = tempfile.mkstemp(
+        dir=project_root,
+        prefix=f".{FINAL_EVALUATION_STATE_FILENAME}.",
+        suffix=".tmp",
+    )
+
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+            json.dump(completed_state, file, indent=2)
+            file.write("\n")
+            file.flush()
+            os.fsync(file.fileno())
+
+        os.replace(temporary_path, state_path)
+        fsync_directory(project_root)
+    except BaseException:
+        try:
+            os.unlink(temporary_path)
+        except FileNotFoundError:
+            pass
+        raise
 
 
 def calculate_metrics(y_true, y_pred):
@@ -230,18 +331,11 @@ def write_json(path, content):
 if __name__ == "__main__":
     os.makedirs(args.out_dir, exist_ok=True)
 
-    final_marker = os.path.join(
-        args.out_dir,
-        "FINAL_EVALUATION_COMPLETE",
-    )
+    final_state_path = None
 
-    if (
-        is_final_evaluation
-        and os.path.exists(final_marker)
-    ):
-        raise RuntimeError(
-            "The final test evaluation has already been completed "
-            f"in {args.out_dir}. Do not repeatedly inspect the test set."
+    if is_final_evaluation:
+        final_state_path = acquire_final_evaluation_state(
+            os.getcwd()
         )
 
     dataset = fetch_ucirepo(id=DATASET_ID)
@@ -408,7 +502,7 @@ if __name__ == "__main__":
         # ---------------------------------------------------------------
         # AUTOMATIC ONE-TIME FINAL TEST EVALUATION
         #
-        # This branch executes for run_5 or when --final-eval is passed.
+        # This branch executes only for an exact normalized run_5 basename.
         # No later model-development run may use these results.
         # ---------------------------------------------------------------
 
@@ -507,10 +601,7 @@ if __name__ == "__main__":
             selection_results,
         )
 
-        with open(final_marker, "w") as file:
-            file.write(
-                "One-time held-out test evaluation completed.\n"
-            )
+        complete_final_evaluation_state(final_state_path)
 
         print("FINAL EVALUATION MODE")
         print(

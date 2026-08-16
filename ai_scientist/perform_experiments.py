@@ -10,6 +10,7 @@ from subprocess import TimeoutExpired
 MAX_ITERS = 4
 MAX_RUNS = 5
 MAX_STDERR_OUTPUT = 1500
+FINAL_EVALUATION_STATE_FILENAME = "FINAL_EVALUATION_STATE.json"
 
 
 coder_prompt = """Your goal is to implement the following idea: {title}.
@@ -69,6 +70,37 @@ You can then implement the next thing on your list.
 # ================================================================
 # RUN EXPERIMENT
 # ================================================================
+
+def cleanup_failed_run(cwd, run_num):
+    """Remove only the failed run directory, never root protocol state."""
+    run_name = f"run_{run_num}"
+    run_dir = osp.abspath(
+        osp.join(
+            cwd,
+            run_name,
+        )
+    )
+
+    if (
+        osp.dirname(run_dir) != cwd
+        or osp.basename(run_dir) != run_name
+    ):
+        raise RuntimeError(
+            f"Refusing unsafe failed-run cleanup target: {run_dir}"
+        )
+
+    state_path = osp.join(
+        cwd,
+        FINAL_EVALUATION_STATE_FILENAME,
+    )
+
+    if run_dir == state_path:
+        raise RuntimeError(
+            "Refusing to remove final-evaluation protocol state."
+        )
+
+    if osp.isdir(run_dir):
+        shutil.rmtree(run_dir)
 
 def run_experiment(
     folder_name,
@@ -132,17 +164,10 @@ def run_experiment(
                 f"{result.returncode}"
             )
 
-            run_dir = osp.join(
+            cleanup_failed_run(
                 cwd,
-                f"run_{run_num}",
+                run_num,
             )
-
-            if osp.exists(
-                run_dir
-            ):
-                shutil.rmtree(
-                    run_dir
-                )
 
             stderr_output = (
                 result.stderr
@@ -301,17 +326,10 @@ If you are finished with experiments, respond with 'ALL_COMPLETED'."""
             f"after {timeout} seconds"
         )
 
-        run_dir = osp.join(
+        cleanup_failed_run(
             cwd,
-            f"run_{run_num}",
+            run_num,
         )
-
-        if osp.exists(
-            run_dir
-        ):
-            shutil.rmtree(
-                run_dir
-            )
 
         next_prompt = f"""
 Run {run_num} timed out after {timeout} seconds.
