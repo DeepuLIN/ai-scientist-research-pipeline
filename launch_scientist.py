@@ -15,7 +15,12 @@ from datetime import datetime
 
 from ai_scientist.generate_ideas import generate_ideas, check_idea_novelty
 from ai_scientist.llm import create_client, AVAILABLE_LLMS
-from ai_scientist.perform_experiments import perform_experiments
+from ai_scientist.perform_experiments import (
+    load_experiment_protocol,
+    perform_experiments,
+    prepare_baseline,
+    validate_baseline,
+)
 from ai_scientist.perform_review import perform_review, load_paper, perform_improvement
 from ai_scientist.perform_writeup import perform_writeup, generate_latex
 
@@ -88,6 +93,14 @@ def parse_arguments():
         default="semanticscholar",
         choices=["semanticscholar", "openalex"],
         help="Scholar engine to use.",
+    )
+    parser.add_argument(
+        "--prepare-baseline",
+        action="store_true",
+        help=(
+            "Prepare and validate the configured baseline without generating "
+            "ideas or creating an API client."
+        ),
     )
 
     return parser.parse_args()
@@ -364,6 +377,53 @@ def do_idea(
 def main():
     args = parse_arguments()
 
+    base_dir = osp.join("templates", args.experiment)
+    protocol = load_experiment_protocol(base_dir)
+    baseline_command = (
+        "python launch_scientist.py "
+        f"--experiment {args.experiment} --prepare-baseline"
+    )
+
+    if args.prepare_baseline:
+        if protocol is None:
+            print(
+                "Baseline preparation is supported only for templates with "
+                "an explicit experiment_protocol.json.",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+
+        try:
+            success = prepare_baseline(base_dir, protocol)
+        except (OSError, RuntimeError, ValueError) as error:
+            print(
+                f"Baseline preparation refused or failed: {error}",
+                file=sys.stderr,
+            )
+            raise SystemExit(1) from error
+
+        if not success:
+            print(
+                "Baseline preparation failed. Preserved attempt evidence must "
+                "be reviewed before retrying.",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+
+        print("Baseline run_0 prepared and validated in development mode.")
+        return
+
+    if protocol is not None and protocol["baseline_required"]:
+        try:
+            validate_baseline(base_dir, protocol)
+        except ValueError as error:
+            print(
+                f"Required baseline is missing or invalid: {error}\n"
+                f"Prepare it explicitly with:\n  {baseline_command}",
+                file=sys.stderr,
+            )
+            raise SystemExit(1) from error
+
     # Check available GPUs and adjust parallel processes if necessary
     available_gpus = get_available_gpus(args.gpus)
     if args.parallel > len(available_gpus):
@@ -381,7 +441,6 @@ def main():
     # Create client
     client, client_model = create_client(args.model)
 
-    base_dir = osp.join("templates", args.experiment)
     results_dir = osp.join("results", args.experiment)
     ideas = generate_ideas(
         base_dir,

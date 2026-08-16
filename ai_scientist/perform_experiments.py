@@ -12,6 +12,7 @@ MAX_RUNS = 5
 MAX_STDERR_OUTPUT = 1500
 FINAL_EVALUATION_STATE_FILENAME = "FINAL_EVALUATION_STATE.json"
 EXPERIMENT_PROTOCOL_FILENAME = "experiment_protocol.json"
+FAILURE_INFO_FILENAME = "failure_info.json"
 
 
 coder_prompt = """Your goal is to implement the following idea: {title}.
@@ -72,36 +73,102 @@ You can then implement the next thing on your list.
 # RUN EXPERIMENT
 # ================================================================
 
-def cleanup_failed_run(cwd, run_num):
-    """Remove only the failed run directory, never root protocol state."""
+def run_paths(cwd, run_num):
     run_name = f"run_{run_num}"
-    run_dir = osp.abspath(
-        osp.join(
-            cwd,
-            run_name,
-        )
-    )
+    run_dir = osp.abspath(osp.join(cwd, run_name))
+    snapshot_path = osp.abspath(osp.join(cwd, f"{run_name}.py"))
 
     if (
         osp.dirname(run_dir) != cwd
         or osp.basename(run_dir) != run_name
+        or osp.dirname(snapshot_path) != cwd
+        or osp.basename(snapshot_path) != f"{run_name}.py"
     ):
+        raise RuntimeError(f"Refusing unsafe run targets for {run_name}.")
+
+    return run_name, run_dir, snapshot_path
+
+
+def refuse_existing_run_targets(cwd, run_num):
+    run_name, run_dir, snapshot_path = run_paths(cwd, run_num)
+
+    if osp.lexists(run_dir):
         raise RuntimeError(
-            f"Refusing unsafe failed-run cleanup target: {run_dir}"
+            f"Refusing to start {run_name}: canonical target {run_dir} "
+            "already exists. It may be complete or incomplete; review and "
+            "resolve it manually before retrying."
         )
 
-    state_path = osp.join(
-        cwd,
-        FINAL_EVALUATION_STATE_FILENAME,
+    if osp.lexists(snapshot_path):
+        raise RuntimeError(
+            f"Refusing to start {run_name}: code snapshot {snapshot_path} "
+            "already exists. Review and resolve it manually before retrying."
+        )
+
+    return run_name, run_dir, snapshot_path
+
+
+def create_run_snapshot(source_path, snapshot_path):
+    """Copy source bytes to a new snapshot without overwrite races."""
+    descriptor = os.open(
+        snapshot_path,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+        0o600,
     )
 
-    if run_dir == state_path:
-        raise RuntimeError(
-            "Refusing to remove final-evaluation protocol state."
-        )
+    try:
+        with open(source_path, "rb") as source, os.fdopen(
+            descriptor,
+            "wb",
+        ) as snapshot:
+            shutil.copyfileobj(source, snapshot)
+            snapshot.flush()
+            os.fsync(snapshot.fileno())
+    except BaseException:
+        # Keep a partial snapshot as evidence and to block an unsafe retry.
+        raise
 
-    if osp.isdir(run_dir):
-        shutil.rmtree(run_dir)
+
+def preserve_failed_run(cwd, run_num, failure_kind, details):
+    """Move failed artifacts into a unique directory without deleting them."""
+    run_name, run_dir, snapshot_path = run_paths(cwd, run_num)
+
+    attempt_number = 1
+    while True:
+        failure_dir = osp.join(
+            cwd,
+            f"failed_{run_name}_attempt_{attempt_number:03d}",
+        )
+        try:
+            os.mkdir(failure_dir)
+            break
+        except FileExistsError:
+            attempt_number += 1
+
+    if osp.lexists(run_dir):
+        os.replace(run_dir, osp.join(failure_dir, run_name))
+
+    if osp.lexists(snapshot_path):
+        os.replace(snapshot_path, osp.join(failure_dir, f"{run_name}.py"))
+
+    with open(
+        osp.join(failure_dir, FAILURE_INFO_FILENAME),
+        "x",
+        encoding="utf-8",
+    ) as file:
+        json.dump(
+            {
+                "run_name": run_name,
+                "failure_kind": failure_kind,
+                **details,
+            },
+            file,
+            indent=2,
+        )
+        file.write("\n")
+
+    print(f"Preserved failed {run_name} attempt at {failure_dir}.")
+    return failure_dir
 
 
 def load_experiment_protocol(folder_name):
@@ -127,6 +194,8 @@ def load_experiment_protocol(folder_name):
         )
 
     required_fields = {
+        "baseline_run_number",
+        "baseline_required",
         "development_run_numbers",
         "final_run_number",
         "final_evaluation_required",
@@ -141,6 +210,23 @@ def load_experiment_protocol(folder_name):
             f"{missing_fields}."
         )
 
+    baseline_run_number = protocol["baseline_run_number"]
+    if (
+        not isinstance(baseline_run_number, int)
+        or isinstance(baseline_run_number, bool)
+        or baseline_run_number < 0
+    ):
+        raise ValueError(
+            f"Malformed {EXPERIMENT_PROTOCOL_FILENAME}: "
+            "baseline_run_number must be a non-negative integer."
+        )
+
+    if not isinstance(protocol["baseline_required"], bool):
+        raise ValueError(
+            f"Malformed {EXPERIMENT_PROTOCOL_FILENAME}: "
+            "baseline_required must be a boolean."
+        )
+
     development_runs = protocol["development_run_numbers"]
 
     if (
@@ -153,11 +239,12 @@ def load_experiment_protocol(folder_name):
             for run_number in development_runs
         )
         or development_runs != sorted(set(development_runs))
+        or baseline_run_number in development_runs
     ):
         raise ValueError(
             f"Malformed {EXPERIMENT_PROTOCOL_FILENAME}: "
             "development_run_numbers must be a non-empty, sorted list "
-            "of unique positive integers."
+            "of unique positive integers excluding baseline_run_number."
         )
 
     final_run_number = protocol["final_run_number"]
@@ -167,6 +254,7 @@ def load_experiment_protocol(folder_name):
         or isinstance(final_run_number, bool)
         or final_run_number < 1
         or final_run_number in development_runs
+        or final_run_number == baseline_run_number
     ):
         raise ValueError(
             f"Malformed {EXPERIMENT_PROTOCOL_FILENAME}: final_run_number "
@@ -193,6 +281,76 @@ def load_experiment_protocol(folder_name):
             )
 
     return protocol
+
+
+def validate_baseline(folder_name, protocol):
+    baseline_run_number = protocol["baseline_run_number"]
+    baseline_run_name = f"run_{baseline_run_number}"
+    baseline_dir = osp.join(folder_name, baseline_run_name)
+    final_info_path = osp.join(baseline_dir, "final_info.json")
+    metadata_path = osp.join(
+        baseline_dir,
+        protocol["final_metadata_filename"],
+    )
+
+    try:
+        with open(final_info_path, encoding="utf-8") as file:
+            final_info = json.load(file)
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError(
+            f"invalid baseline results at {final_info_path}: {error}"
+        ) from error
+
+    if not isinstance(final_info, dict):
+        raise ValueError(
+            f"invalid baseline results at {final_info_path}: root must be an object"
+        )
+
+    try:
+        with open(metadata_path, encoding="utf-8") as file:
+            metadata = json.load(file)
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError(
+            f"invalid baseline metadata at {metadata_path}: {error}"
+        ) from error
+
+    if not isinstance(metadata, dict):
+        raise ValueError(
+            f"invalid baseline metadata at {metadata_path}: root must be an object"
+        )
+
+    expected_metadata = {
+        "phase": "development",
+        "run_name": baseline_run_name,
+        "final_evaluation": False,
+    }
+    for field, expected_value in expected_metadata.items():
+        if metadata.get(field) != expected_value:
+            raise ValueError(
+                f"invalid baseline metadata: {field!r} must equal "
+                f"{expected_value!r}"
+            )
+
+    return final_info
+
+
+def prepare_baseline(folder_name, protocol, timeout=7200):
+    if protocol is None:
+        raise ValueError(
+            "Baseline preparation requires an explicit experiment protocol."
+        )
+
+    return_code, _ = run_experiment(
+        folder_name,
+        protocol["baseline_run_number"],
+        timeout=timeout,
+        return_feedback=False,
+    )
+    if return_code != 0:
+        return False
+
+    validate_baseline(folder_name, protocol)
+    return True
 
 
 def is_all_completed(coder_output):
@@ -278,19 +436,13 @@ def run_experiment(
         folder_name
     )
 
-    # ------------------------------------------------------------
-    # COPY THE EXACT CODE USED FOR THIS RUN
-    # ------------------------------------------------------------
-
-    shutil.copy(
-        osp.join(
-            folder_name,
-            "experiment.py",
-        ),
-        osp.join(
-            folder_name,
-            f"run_{run_num}.py",
-        ),
+    run_name, run_dir, snapshot_path = refuse_existing_run_targets(
+        cwd,
+        run_num,
+    )
+    create_run_snapshot(
+        osp.join(cwd, "experiment.py"),
+        snapshot_path,
     )
 
     # ------------------------------------------------------------
@@ -330,9 +482,14 @@ def run_experiment(
                 f"{result.returncode}"
             )
 
-            cleanup_failed_run(
+            preserve_failed_run(
                 cwd,
                 run_num,
+                "nonzero_exit",
+                {
+                    "return_code": result.returncode,
+                    "stderr": result.stderr[-MAX_STDERR_OUTPUT:],
+                },
             )
 
             stderr_output = (
@@ -366,11 +523,7 @@ def run_experiment(
         # SUCCESSFUL RUN
         # --------------------------------------------------------
 
-        final_info_path = osp.join(
-            cwd,
-            f"run_{run_num}",
-            "final_info.json",
-        )
+        final_info_path = osp.join(run_dir, "final_info.json")
 
         # --------------------------------------------------------
         # FINAL_INFO GUARD
@@ -383,6 +536,13 @@ def run_experiment(
             print(
                 f"Run {run_num} completed but did not produce "
                 "the required final_info.json."
+            )
+
+            preserve_failed_run(
+                cwd,
+                run_num,
+                "missing_final_info",
+                {"return_code": result.returncode},
             )
 
             next_prompt = f"""
@@ -424,13 +584,40 @@ Fix only the missing or incompatible final output generation.
         # READ ALL PRIMARY METRICS
         # --------------------------------------------------------
 
-        with open(
-            final_info_path,
-            "r",
-            encoding="utf-8",
-        ) as f:
-            results = json.load(
-                f
+        try:
+            with open(final_info_path, "r", encoding="utf-8") as f:
+                results = json.load(f)
+        except (OSError, json.JSONDecodeError) as error:
+            preserve_failed_run(
+                cwd,
+                run_num,
+                "invalid_final_info",
+                {
+                    "return_code": result.returncode,
+                    "error": str(error),
+                },
+            )
+            return (
+                1,
+                "Run produced an invalid final_info.json. Fix its JSON output "
+                "while preserving the intended experiment.",
+            )
+
+        if not isinstance(results, dict):
+            preserve_failed_run(
+                cwd,
+                run_num,
+                "invalid_final_info",
+                {
+                    "return_code": result.returncode,
+                    "error": "JSON root must be an object",
+                },
+            )
+            return (
+                1,
+                "Run produced an invalid final_info.json: its JSON root must "
+                "be an object. Fix the output while preserving the intended "
+                "experiment.",
             )
 
         if not return_feedback:
@@ -498,9 +685,11 @@ If you are finished with experiments, respond with 'ALL_COMPLETED'."""
             f"after {timeout} seconds"
         )
 
-        cleanup_failed_run(
+        preserve_failed_run(
             cwd,
             run_num,
+            "timeout",
+            {"timeout_seconds": timeout},
         )
 
         next_prompt = f"""

@@ -1,4 +1,6 @@
 {
+  "baseline_run_number": 0,
+  "baseline_required": true,
   "development_run_numbers": [1, 2, 3, 4],
   "final_run_number": 5,
   "final_evaluation_required": true,
