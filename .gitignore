@@ -164,11 +164,53 @@ cython_debug/
 .aider*
 *.DS_Store
 
-# Misc folders
+# Miscellaneous local data
 data/
 *ckpt.pt
 *.zip
 ICLR2022-OpenReviewData/
-templates/*/run_0/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Virtual environments
+.venv/
+.venv_jax/
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# AI-Scientist generated template runs
+templates/*/run_*/
+
+# Generated template figures
 templates/*/*.png
-results/*
+
+# Generated research results
+results/
+
+# LaTeX build artifacts
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.out
+*.synctex.gz
+*.toc
+
+# Local execution logs
+*.log
+
+# Editor and AI-assistant state
+.idea/
+.aider*
+.vscode/
+
+# Operating-system files
+.DS_Store
+Thumbs.db
