@@ -8,13 +8,18 @@ import openai
 import google.generativeai as genai
 from google.generativeai.types import GenerationConfig
 
-MAX_NUM_TOKENS = 4096
+MAX_NUM_TOKENS = 2048
 
 AVAILABLE_LLMS = [
     # Anthropic models
     "claude-3-5-sonnet-20240620",
     "claude-3-5-sonnet-20241022",
     # OpenAI models
+    "gpt-5.6-luna",
+    "gpt-5.6-terra",
+    "gpt-5.6-sol",
+    "gpt-5",
+    "gpt-4o-mini",
     "gpt-4o-mini",
     "gpt-4o-mini-2024-07-18",
     "gpt-4o",
@@ -77,23 +82,33 @@ def get_batch_responses_from_llm(
     if msg_history is None:
         msg_history = []
 
-    if 'gpt' in model:
+    if "gpt" in model:
         new_msg_history = msg_history + [{"role": "user", "content": msg}]
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
+
+        request_kwargs = {
+            "model": model,
+            "messages": [
                 {"role": "system", "content": system_message},
                 *new_msg_history,
             ],
-            temperature=temperature,
-            max_tokens=MAX_NUM_TOKENS,
-            n=n_responses,
-            stop=None,
-            seed=0,
-        )
+            "n": n_responses,
+            "stop": None,
+            "seed": 0,
+        }
+
+        if model.startswith("gpt-5.6"):
+            request_kwargs["max_completion_tokens"] = MAX_NUM_TOKENS
+        else:
+            request_kwargs["max_tokens"] = MAX_NUM_TOKENS
+            request_kwargs["temperature"] = temperature
+
+        response = client.chat.completions.create(**request_kwargs)
+
         content = [r.message.content for r in response.choices]
+
         new_msg_history = [
-            new_msg_history + [{"role": "assistant", "content": c}] for c in content
+            new_msg_history + [{"role": "assistant", "content": c}]
+            for c in content
         ]
     elif model == "llama-3-1-405b-instruct":
         new_msg_history = msg_history + [{"role": "user", "content": msg}]
@@ -183,22 +198,33 @@ def get_response_from_llm(
                 ],
             }
         ]
-    elif 'gpt' in model:
+    elif "gpt" in model:
         new_msg_history = msg_history + [{"role": "user", "content": msg}]
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
+
+        request_kwargs = {
+            "model": model,
+            "messages": [
                 {"role": "system", "content": system_message},
                 *new_msg_history,
             ],
-            temperature=temperature,
-            max_tokens=MAX_NUM_TOKENS,
-            n=1,
-            stop=None,
-            seed=0,
-        )
+            "n": 1,
+            "stop": None,
+            "seed": 0,
+        }
+
+        if model.startswith("gpt-5.6"):
+            request_kwargs["max_completion_tokens"] = MAX_NUM_TOKENS
+        else:
+            request_kwargs["max_tokens"] = MAX_NUM_TOKENS
+            request_kwargs["temperature"] = temperature
+
+        response = client.chat.completions.create(**request_kwargs)
+
         content = response.choices[0].message.content
-        new_msg_history = new_msg_history + [{"role": "assistant", "content": content}]
+
+        new_msg_history = new_msg_history + [
+            {"role": "assistant", "content": content}
+        ]
     elif "o1" in model or "o3" in model:
         new_msg_history = msg_history + [{"role": "user", "content": msg}]
         response = client.chat.completions.create(

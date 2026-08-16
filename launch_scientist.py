@@ -19,7 +19,7 @@ from ai_scientist.perform_experiments import perform_experiments
 from ai_scientist.perform_review import perform_review, load_paper, perform_improvement
 from ai_scientist.perform_writeup import perform_writeup, generate_latex
 
-NUM_REFLECTIONS = 3
+NUM_REFLECTIONS = 1
 
 
 def print_time():
@@ -48,7 +48,7 @@ def parse_arguments():
     parser.add_argument(
         "--model",
         type=str,
-        default="claude-3-5-sonnet-20240620",
+        default="gpt-4.1",
         choices=AVAILABLE_LLMS,
         help="Model to use for AI Scientist.",
     )
@@ -79,7 +79,7 @@ def parse_arguments():
     parser.add_argument(
         "--num-ideas",
         type=int,
-        default=50,
+        default=2,
         help="Number of ideas to generate",
     )
     parser.add_argument(
@@ -89,6 +89,7 @@ def parse_arguments():
         choices=["semanticscholar", "openalex"],
         help="Scholar engine to use.",
     )
+
     return parser.parse_args()
 
 
@@ -120,15 +121,16 @@ def check_latex_dependencies():
     return True
     
 def worker(
-        queue,
-        base_dir,
-        results_dir,
-        model,
-        client,
-        client_model,
-        writeup,
-        improvement,
-        gpu_id,
+    queue,
+    base_dir,
+    results_dir,
+    model,
+    client,
+    client_model,
+    writeup,
+    improvement,
+    gpu_id,
+    args,
 ):
     os.environ["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
     print(f"Worker {gpu_id} started.")
@@ -145,6 +147,7 @@ def worker(
             client_model,
             writeup,
             improvement,
+            args,
             log_file=True,
         )
         print(f"Completed idea: {idea['Name']}, Success: {success}")
@@ -152,15 +155,16 @@ def worker(
 
 
 def do_idea(
-        base_dir,
-        results_dir,
-        idea,
-        model,
-        client,
-        client_model,
-        writeup,
-        improvement,
-        log_file=False,
+    base_dir,
+    results_dir,
+    idea,
+    model,
+    client,
+    client_model,
+    writeup,
+    improvement,
+    args,
+    log_file=False,
 ):
     ## CREATE PROJECT FOLDER
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -213,6 +217,7 @@ def do_idea(
             stream=False,
             use_git=False,
             edit_format="diff",
+            auto_lint=False,
         )
 
         print_time()
@@ -228,12 +233,32 @@ def do_idea(
             print(f"Experiments failed for idea {idea_name}")
             return False
 
+        with open(notes, "a") as f:
+            for run_name in sorted(os.listdir(folder_name)):
+                if not run_name.startswith("run_") or run_name == "run_0":
+                    continue
+
+                result_path = osp.join(folder_name, run_name, "final_info.json")
+
+                if not osp.exists(result_path):
+                    continue
+
+                try:
+                    with open(result_path, "r") as rf:
+                        run_results = json.load(rf)
+
+                    f.write(f"\n## {run_name}: Experimental Results\n")
+                    f.write(json.dumps(run_results, indent=2))
+                    f.write("\n")
+                except Exception as e:
+                    print(f"Could not add {run_name} results to notes: {e}")
+
         print_time()
         print(f"*Starting Writeup*")
         ## PERFORM WRITEUP
         if writeup == "latex":
             writeup_file = osp.join(folder_name, "latex", "template.tex")
-            fnames = [exp_file, writeup_file, notes]
+            fnames = [exp_file, writeup_file, notes, vis_file]
             if model == "deepseek-coder-v2-0724":
                 main_model = Model("deepseek/deepseek-coder")
             elif model == "deepseek-reasoner":
@@ -249,6 +274,7 @@ def do_idea(
                 stream=False,
                 use_git=False,
                 edit_format="diff",
+                auto_lint=False,
             )
             try:
                 perform_writeup(idea, folder_name, coder, client, client_model, engine=args.engine)
@@ -264,19 +290,27 @@ def do_idea(
         ## REVIEW PAPER
         if writeup == "latex":
             try:
-                paper_text = load_paper(f"{folder_name}/{idea['Name']}.pdf")
+                paper_path = f"{folder_name}/{idea['Name']}.pdf"
+
+                if not osp.exists(paper_path) or osp.getsize(paper_path) < 10_000:
+                    print("Generated PDF is missing or incomplete.")
+                    return False
+
+                paper_text = load_paper(paper_path)
+
                 review = perform_review(
                     paper_text,
-                    model="gpt-4o-2024-05-13",
-                    client=openai.OpenAI(),
-                    num_reflections=5,
+                    model=client_model,
+                    client=client,
+                    num_reflections=3,
                     num_fs_examples=1,
-                    num_reviews_ensemble=5,
+                    num_reviews_ensemble=3,
                     temperature=0.1,
                 )
-                # Store the review in separate review.txt file
+
                 with open(osp.join(folder_name, "review.txt"), "w") as f:
                     f.write(json.dumps(review, indent=4))
+
             except Exception as e:
                 print(f"Failed to perform review: {e}")
                 return False
@@ -293,11 +327,11 @@ def do_idea(
                 paper_text = load_paper(f"{folder_name}/{idea['Name']}_improved.pdf")
                 review = perform_review(
                     paper_text,
-                    model="gpt-4o-2024-05-13",
-                    client=openai.OpenAI(),
-                    num_reflections=5,
+                    model=client_model,
+                    client=client,
+                    num_reflections=3,
                     num_fs_examples=1,
-                    num_reviews_ensemble=5,
+                    num_reviews_ensemble=3,
                     temperature=0.1,
                 )
                 # Store the review in separate review.txt file
@@ -361,60 +395,68 @@ if __name__ == "__main__":
         json.dump(ideas, f, indent=4)
 
     novel_ideas = [idea for idea in ideas if idea["novel"]]
-    # novel_ideas = list(reversed(novel_ideas))
 
-    if args.parallel > 0:
-        print(f"Running {args.parallel} parallel processes")
-        queue = multiprocessing.Queue()
-        for idea in novel_ideas:
-            queue.put(idea)
+print(
+    f"Generated {len(ideas)} ideas, "
+    f"{len(novel_ideas)} were marked novel."
+)
+# novel_ideas = list(reversed(novel_ideas))
 
-        processes = []
-        for i in range(args.parallel):
-            gpu_id = available_gpus[i % len(available_gpus)]
-            p = multiprocessing.Process(
-                target=worker,
-                args=(
-                    queue,
-                    base_dir,
-                    results_dir,
-                    args.model,
-                    client,
-                    client_model,
-                    args.writeup,
-                    args.improvement,
-                    gpu_id,
-                ),
+if args.parallel > 0:
+    print(f"Running {args.parallel} parallel processes")
+    queue = multiprocessing.Queue()
+    for idea in novel_ideas:
+        queue.put(idea)
+
+    processes = []
+    for i in range(args.parallel):
+        gpu_id = available_gpus[i % len(available_gpus)]
+        p = multiprocessing.Process(
+            target=worker,
+            args=(
+                queue,
+                base_dir,
+                results_dir,
+                args.model,
+                client,
+                client_model,
+                args.writeup,
+                args.improvement,
+                gpu_id,
+                args,
+            ),
+        )
+        p.start()
+        time.sleep(150)
+        processes.append(p)
+
+    # Signal workers to exit
+    for _ in range(args.parallel):
+        queue.put(None)
+
+    for p in processes:
+        p.join()
+
+    print("All parallel processes completed.")
+else:
+    for idea in novel_ideas:
+        print(f"Processing idea: {idea['Name']}")
+        try:
+            success = do_idea(
+                base_dir,
+                results_dir,
+                idea,
+                args.model,
+                client,
+                client_model,
+                args.writeup,
+                args.improvement,
+                args,
             )
-            p.start()
-            time.sleep(150)
-            processes.append(p)
+            print(f"Completed idea: {idea['Name']}, Success: {success}")
+        except Exception as e:
+            print(f"Failed to evaluate idea {idea['Name']}: {str(e)}")
+            import traceback
+            print(traceback.format_exc())
 
-        # Signal workers to exit
-        for _ in range(args.parallel):
-            queue.put(None)
-
-        for p in processes:
-            p.join()
-
-        print("All parallel processes completed.")
-    else:
-        for idea in novel_ideas:
-            print(f"Processing idea: {idea['Name']}")
-            try:
-                success = do_idea(
-                    base_dir,
-                    results_dir,
-                    idea,
-                    args.model,
-                    client,
-                    client_model,
-                    args.writeup,
-                    args.improvement,
-                )
-                print(f"Completed idea: {idea['Name']}, Success: {success}")
-            except Exception as e:
-                print(f"Failed to evaluate idea {idea['Name']}: {str(e)}")
-                import traceback
-                print(traceback.format_exc())
-    print("All ideas evaluated.")
+print("All ideas evaluated.")

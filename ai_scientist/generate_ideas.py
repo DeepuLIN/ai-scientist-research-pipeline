@@ -79,7 +79,7 @@ def generate_ideas(
         model,
         skip_generation=False,
         max_num_generations=20,
-        num_reflections=5,
+        num_reflections=1,
 ):
     if skip_generation:
         # Load existing ideas from file
@@ -176,13 +176,15 @@ def generate_ideas(
 
 # GENERATE IDEAS OPEN-ENDED
 def generate_next_idea(
-        base_dir,
-        client,
-        model,
-        prev_idea_archive=[],
-        num_reflections=5,
-        max_attempts=10,
+    base_dir,
+    client,
+    model,
+    prev_idea_archive=None,
+    num_reflections=1,
+    max_attempts=2,
 ):
+    if prev_idea_archive is None:
+        prev_idea_archive = []
     idea_archive = prev_idea_archive
     original_archive_size = len(idea_archive)
 
@@ -407,7 +409,7 @@ def check_idea_novelty(
         base_dir,
         client,
         model,
-        max_num_iterations=10,
+        max_num_iterations=3,
         engine="semanticscholar",
 ):
     with open(osp.join(base_dir, "experiment.py"), "r") as f:
@@ -446,11 +448,11 @@ def check_idea_novelty(
                     msg_history=msg_history,
                 )
                 if "decision made: novel" in text.lower():
-                    print("Decision made: novel after round", j)
+                    print("Decision made: novel after round", j +1)
                     novel = True
                     break
                 if "decision made: not novel" in text.lower():
-                    print("Decision made: not novel after round", j)
+                    print("Decision made: not novel after round", j +1)
                     break
 
                 ## PARSE OUTPUT
@@ -459,10 +461,18 @@ def check_idea_novelty(
 
                 ## SEARCH FOR PAPERS
                 query = json_output["Query"]
+                print(f"\n[NOVELTY SEARCH QUERY] Round {j + 1}: {query}")
                 papers = search_for_papers(query, result_limit=10, engine=engine)
+                if papers:
+                    print("[OPENALEX RESULTS]")
+                    for k, paper in enumerate(papers):
+                        print(
+                            f"{k}: {paper['title']} "
+                            f"({paper.get('year', 'Unknown year')})"
+                        )
                 if papers is None:
                     papers_str = "No papers found."
-
+                    papers = []
                 paper_strings = []
                 for i, paper in enumerate(papers):
                     paper_strings.append(
@@ -493,8 +503,8 @@ def check_idea_novelty(
 
 
 if __name__ == "__main__":
-    MAX_NUM_GENERATIONS = 32
-    NUM_REFLECTIONS = 5
+    MAX_NUM_GENERATIONS = 1
+    NUM_REFLECTIONS = 1
     import argparse
 
     parser = argparse.ArgumentParser(description="Generate AI scientist ideas")
