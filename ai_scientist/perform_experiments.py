@@ -11,6 +11,7 @@ MAX_ITERS = 4
 MAX_RUNS = 5
 MAX_STDERR_OUTPUT = 1500
 FINAL_EVALUATION_STATE_FILENAME = "FINAL_EVALUATION_STATE.json"
+EXPERIMENT_PROTOCOL_FILENAME = "experiment_protocol.json"
 
 
 coder_prompt = """Your goal is to implement the following idea: {title}.
@@ -102,10 +103,175 @@ def cleanup_failed_run(cwd, run_num):
     if osp.isdir(run_dir):
         shutil.rmtree(run_dir)
 
+
+def load_experiment_protocol(folder_name):
+    protocol_path = osp.join(
+        folder_name,
+        EXPERIMENT_PROTOCOL_FILENAME,
+    )
+
+    if not osp.exists(protocol_path):
+        return None
+
+    try:
+        with open(protocol_path, encoding="utf-8") as file:
+            protocol = json.load(file)
+    except json.JSONDecodeError as error:
+        raise ValueError(
+            f"Malformed {EXPERIMENT_PROTOCOL_FILENAME}: {error}"
+        ) from error
+
+    if not isinstance(protocol, dict):
+        raise ValueError(
+            f"Malformed {EXPERIMENT_PROTOCOL_FILENAME}: root must be an object."
+        )
+
+    required_fields = {
+        "development_run_numbers",
+        "final_run_number",
+        "final_evaluation_required",
+        "final_metadata_filename",
+        "final_state_filename",
+    }
+    missing_fields = sorted(required_fields - protocol.keys())
+
+    if missing_fields:
+        raise ValueError(
+            f"Malformed {EXPERIMENT_PROTOCOL_FILENAME}: missing fields "
+            f"{missing_fields}."
+        )
+
+    development_runs = protocol["development_run_numbers"]
+
+    if (
+        not isinstance(development_runs, list)
+        or not development_runs
+        or any(
+            not isinstance(run_number, int)
+            or isinstance(run_number, bool)
+            or run_number < 1
+            for run_number in development_runs
+        )
+        or development_runs != sorted(set(development_runs))
+    ):
+        raise ValueError(
+            f"Malformed {EXPERIMENT_PROTOCOL_FILENAME}: "
+            "development_run_numbers must be a non-empty, sorted list "
+            "of unique positive integers."
+        )
+
+    final_run_number = protocol["final_run_number"]
+
+    if (
+        not isinstance(final_run_number, int)
+        or isinstance(final_run_number, bool)
+        or final_run_number < 1
+        or final_run_number in development_runs
+    ):
+        raise ValueError(
+            f"Malformed {EXPERIMENT_PROTOCOL_FILENAME}: final_run_number "
+            "must be a positive integer outside development_run_numbers."
+        )
+
+    if not isinstance(protocol["final_evaluation_required"], bool):
+        raise ValueError(
+            f"Malformed {EXPERIMENT_PROTOCOL_FILENAME}: "
+            "final_evaluation_required must be a boolean."
+        )
+
+    for field in ("final_metadata_filename", "final_state_filename"):
+        value = protocol[field]
+
+        if (
+            not isinstance(value, str)
+            or not value
+            or osp.basename(value) != value
+        ):
+            raise ValueError(
+                f"Malformed {EXPERIMENT_PROTOCOL_FILENAME}: {field} "
+                "must be a non-empty filename without directory components."
+            )
+
+    return protocol
+
+
+def is_all_completed(coder_output):
+    return coder_output.strip() == "ALL_COMPLETED"
+
+
+def validate_final_postconditions(folder_name, protocol):
+    final_run_number = protocol["final_run_number"]
+    final_run_name = f"run_{final_run_number}"
+    final_run_dir = osp.join(folder_name, final_run_name)
+    final_info_path = osp.join(final_run_dir, "final_info.json")
+    metadata_path = osp.join(
+        final_run_dir,
+        protocol["final_metadata_filename"],
+    )
+    state_path = osp.join(
+        folder_name,
+        protocol["final_state_filename"],
+    )
+
+    try:
+        with open(final_info_path, encoding="utf-8") as file:
+            json.load(file)
+    except (OSError, json.JSONDecodeError) as error:
+        print(
+            f"Final postcondition failed: invalid {final_info_path}: {error}"
+        )
+        return False
+
+    try:
+        with open(metadata_path, encoding="utf-8") as file:
+            metadata = json.load(file)
+    except (OSError, json.JSONDecodeError) as error:
+        print(
+            f"Final postcondition failed: invalid {metadata_path}: {error}"
+        )
+        return False
+
+    if not isinstance(metadata, dict):
+        print("Final postcondition failed: final metadata must be an object.")
+        return False
+
+    expected_metadata = {
+        "phase": "final_test",
+        "run_name": final_run_name,
+        "final_evaluation": True,
+    }
+
+    for field, expected_value in expected_metadata.items():
+        if metadata.get(field) != expected_value:
+            print(
+                "Final postcondition failed: metadata field "
+                f"{field!r} must equal {expected_value!r}."
+            )
+            return False
+
+    try:
+        with open(state_path, encoding="utf-8") as file:
+            state = json.load(file)
+    except (OSError, json.JSONDecodeError) as error:
+        print(
+            f"Final postcondition failed: invalid {state_path}: {error}"
+        )
+        return False
+
+    if not isinstance(state, dict) or state.get("status") != "completed":
+        print(
+            "Final postcondition failed: root final-evaluation state "
+            "must have status 'completed'."
+        )
+        return False
+
+    return True
+
 def run_experiment(
     folder_name,
     run_num,
     timeout=7200,
+    return_feedback=True,
 ):
 
     cwd = osp.abspath(
@@ -265,6 +431,12 @@ Fix only the missing or incompatible final output generation.
         ) as f:
             results = json.load(
                 f
+            )
+
+        if not return_feedback:
+            return (
+                result.returncode,
+                "",
             )
 
         # Extract means for feedback to the scientist.
@@ -430,12 +602,26 @@ def perform_experiments(
     baseline_results,
 ) -> bool:
 
+    protocol = load_experiment_protocol(folder_name)
+
     # ============================================================
     # EXPERIMENT LOOP
     # ============================================================
 
     current_iter = 0
-    run = 1
+    successful_development_runs = 0
+    unresolved_development_failure = False
+
+    if protocol is None:
+        development_run_numbers = list(
+            range(1, MAX_RUNS + 1)
+        )
+    else:
+        development_run_numbers = protocol[
+            "development_run_numbers"
+        ]
+
+    run_index = 0
 
     next_prompt = coder_prompt.format(
         title=idea[
@@ -444,13 +630,13 @@ def perform_experiments(
         idea=idea[
             "Experiment"
         ],
-        max_runs=MAX_RUNS,
+        max_runs=len(development_run_numbers),
         baseline_results=baseline_results,
     )
 
     while (
-        run
-        < MAX_RUNS + 1
+        run_index
+        < len(development_run_numbers)
     ):
 
         if (
@@ -492,10 +678,29 @@ def perform_experiments(
             coder_out
         )
 
-        if (
-            "ALL_COMPLETED"
-            in coder_out
-        ):
+        if is_all_completed(coder_out):
+            if protocol is None:
+                break
+
+            if unresolved_development_failure:
+                print(
+                    "Development cannot complete while the latest edit or "
+                    "run failure remains unresolved."
+                )
+                return False
+
+            if successful_development_runs < 1:
+                print(
+                    "ALL_COMPLETED is not accepted before at least one "
+                    "successful development run."
+                )
+                next_prompt = (
+                    "You must implement and successfully run at least one "
+                    "development experiment before responding with the exact "
+                    "completion token ALL_COMPLETED."
+                )
+                current_iter += 1
+                continue
 
             break
 
@@ -527,6 +732,7 @@ def perform_experiments(
             )
 
             current_iter += 1
+            unresolved_development_failure = True
 
             continue
 
@@ -539,7 +745,7 @@ def perform_experiments(
             next_prompt,
         ) = run_experiment(
             folder_name,
-            run,
+            development_run_numbers[run_index],
         )
 
         if (
@@ -547,10 +753,14 @@ def perform_experiments(
             == 0
         ):
 
-            run += 1
+            run_index += 1
+            successful_development_runs += 1
             current_iter = 0
+            unresolved_development_failure = False
 
-        current_iter += 1
+        else:
+            current_iter += 1
+            unresolved_development_failure = True
 
     # ------------------------------------------------------------
     # FAILED TO COMPLETE EXPERIMENT LOOP
@@ -566,6 +776,55 @@ def perform_experiments(
         )
 
         return False
+
+    if protocol is not None:
+        if unresolved_development_failure:
+            print("Development ended with an unresolved failure.")
+            return False
+
+        if successful_development_runs < 1:
+            print("No development run completed successfully.")
+            return False
+
+        if protocol["final_evaluation_required"]:
+            final_run_number = protocol["final_run_number"]
+
+            # run_experiment snapshots the frozen experiment.py as run_5.py
+            # before launching it. The experiment coder is never called again.
+            final_return_code, _ = run_experiment(
+                folder_name,
+                final_run_number,
+                return_feedback=False,
+            )
+
+            if final_return_code != 0:
+                print(
+                    f"Required final run {final_run_number} failed; "
+                    "it will not be retried automatically."
+                )
+                return False
+
+            if not validate_final_postconditions(
+                folder_name,
+                protocol,
+            ):
+                return False
+
+            # The development coder is not called after final evaluation.
+            # Run the frozen plotting implementation once, only after all
+            # final postconditions have passed.
+            plotting_return_code, _ = run_plotting(
+                folder_name
+            )
+
+            if plotting_return_code != 0:
+                print(
+                    "Plotting failed after final evaluation; the final run "
+                    "will not be retried."
+                )
+                return False
+
+            return True
 
     # ============================================================
     # PLOTTING
