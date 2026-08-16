@@ -1,0 +1,143 @@
+{
+  "manifest_scope": "sanitized_historical_recovery",
+  "repository_commit_at_recovery": "fadcb1667ae4641ff6a6f69795ff962205e48fb9",
+  "source_study_root": {
+    "path": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation",
+    "tracked": false,
+    "ignored": true
+  },
+  "source_snapshots": [
+    {
+      "path": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation/run_1.py",
+      "sha256": "ddbabd68b699875bd0dc2748322fcc33ba6e0f9a08ea8946fc349e75944f550a",
+      "tracked": false,
+      "ignored": true
+    },
+    {
+      "path": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation/run_2.py",
+      "sha256": "1465382fbb167a61adcd4a5a80aa2c56490f1fbd8a103c54694e3f46ab385933",
+      "tracked": false,
+      "ignored": true
+    },
+    {
+      "path": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation/run_3.py",
+      "sha256": "8f8aeb1256f6de6522f5779edd22ba3a486cd6ecdeeaf1ed562c8f369db96717",
+      "tracked": false,
+      "ignored": true
+    },
+    {
+      "path": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation/run_4.py",
+      "sha256": "64fa9eb37fe4a97cfbcc7885eb65e29e1e212703c44fff78cc6639782ddddd01",
+      "tracked": false,
+      "ignored": true
+    },
+    {
+      "path": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation/run_5.py",
+      "sha256": "424413004b5ac11d58335e039b633dd43faf5cf6319d07662ad0bc9bb08b39d0",
+      "tracked": false,
+      "ignored": true
+    }
+  ],
+  "aggregate_source_files": [
+    {
+      "run_number": 1,
+      "source_paths": {
+        "final_info": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation/run_1/final_info.json",
+        "metadata": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation/run_1/experiment_metadata.json",
+        "selection": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation/run_1/selection_results.json"
+      },
+      "final_info_sha256": "0dfc6d7d940ad394d8b7cc5be03fbe8a3a2b8e7ebdd88e23d2709394030f0c2c",
+      "metadata_sha256": "5dadd1d9a86181592dbbed65b4758b7643975d61120fac0edde3fb4599d8daf7",
+      "selection_sha256": "c1688a7705f5b92f0a1586ef617485b71936a89b58499f3ec6a11d70a1af7356",
+      "tracked": false,
+      "ignored": true
+    },
+    {
+      "run_number": 2,
+      "source_paths": {
+        "final_info": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation/run_2/final_info.json",
+        "metadata": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation/run_2/experiment_metadata.json",
+        "selection": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation/run_2/selection_results.json"
+      },
+      "final_info_sha256": "445a920b9f735cba84e62326254985bde943cf47ba890a6c2bf878b2432a9e0e",
+      "metadata_sha256": "673a00e2435a61b2c4b0cc151e855bd84b889a2de31aae20889194514618fab9",
+      "selection_sha256": "2a3fc4504d0c6f6e27bcc4e6a3a7b38cac8abf5f96a63084234065883275f2ce",
+      "tracked": false,
+      "ignored": true
+    },
+    {
+      "run_number": 3,
+      "source_paths": {
+        "final_info": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation/run_3/final_info.json",
+        "metadata": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation/run_3/experiment_metadata.json",
+        "selection": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation/run_3/selection_results.json"
+      },
+      "final_info_sha256": "5665a49a279a9c0e4bbabf0a523db10148bc3699ac8ef660ab19e707fdf9924d",
+      "metadata_sha256": "166a3a433b0563da648291067a221bbd5bf921853849eb6e2d22a35cbb1d9ae5",
+      "selection_sha256": "cc6d52000af0e1bfaa6b59a63bf10beb97da6081cc18fcfb6c80c145900a447b",
+      "tracked": false,
+      "ignored": true
+    },
+    {
+      "run_number": 4,
+      "source_paths": {
+        "final_info": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation/run_4/final_info.json",
+        "metadata": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation/run_4/experiment_metadata.json",
+        "selection": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation/run_4/selection_results.json"
+      },
+      "final_info_sha256": "17e42670ff0155a44ff11bb8b4af8e1b17a1610c90ace0b6dba1819408be84fb",
+      "metadata_sha256": "39e024b4a67a79dc02708abbc8b45f1a0107df4f907f0482dac1af9efd0ce75c",
+      "selection_sha256": "041ce5b542e0787dfe440ad19f878788537b287ff7a951945c34971283fa2b68",
+      "tracked": false,
+      "ignored": true
+    },
+    {
+      "run_number": 5,
+      "source_paths": {
+        "final_info": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation/run_5/final_info.json",
+        "metadata": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation/run_5/experiment_metadata.json",
+        "selection": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation/run_5/selection_results.json",
+        "test_report": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation/run_5/test_report.json"
+      },
+      "final_info_sha256": "2f296489cd845b73f5fe5d65e7a4bc83b588bf7441cb7cf531b7f986945f0d0f",
+      "metadata_sha256": "d4736b07b349cb4ab7d395b4cd66b22c89b3d3b43a526a05b0dea1ad64c657ef",
+      "selection_sha256": "302f5186301e7b9142a0e475fca1dddc4239b21884c5174b6bd2e67cb347fd9d",
+      "test_report_sha256": "61d8c6f284bb0aec3770b2444b5bb99fce190692a95050240903b27f28a95253",
+      "tracked": false,
+      "ignored": true
+    }
+  ],
+  "historical_manuscript_source": {
+    "path": "results/airfoil_noise/20260816_155021_tensor_spline_angle_interpolation/latex/template.tex",
+    "sha256": "7e3e1fe55d732e7d3d9ed9fa4e27074d59061dbc4e882cbc9ee72e01e2631bd7",
+    "tracked": false,
+    "ignored": true,
+    "preserved_in_artifact": false
+  },
+  "artifacts": [
+    {
+      "path": "templates/airfoil_noise/recovered_study/final_experiment_snapshot.py",
+      "sha256": "424413004b5ac11d58335e039b633dd43faf5cf6319d07662ad0bc9bb08b39d0"
+    },
+    {
+      "path": "templates/airfoil_noise/recovered_study/development_runs.json",
+      "sha256": "68cbbfce8ed9ba9f10c00fb171dbfdd57890c9772fdfaff2a2b79df29d78da26"
+    },
+    {
+      "path": "templates/airfoil_noise/recovered_study/final_summary.json",
+      "sha256": "e920a8772cdf0fa5b1737115ee264e671e91aded10888ae210ee4c1f13013b15"
+    },
+    {
+      "path": "templates/airfoil_noise/recovered_study/RECOVERY.md",
+      "sha256": "6b5b610526e6bebe7a54a519e229f394d879a49ba85b676ccbb8b0e112fdd06a"
+    }
+  ],
+  "runtime": {
+    "python_version": "unknown",
+    "numpy_version": "unknown",
+    "scikit_learn_version": "unknown",
+    "ucimlrepo_version": "unknown",
+    "operating_system": "unknown",
+    "hardware": "unknown"
+  }
+}
