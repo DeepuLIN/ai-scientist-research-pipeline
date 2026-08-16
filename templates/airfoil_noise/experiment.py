@@ -122,7 +122,7 @@ def acquire_final_evaluation_state(project_root):
 
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as file:
-            json.dump(state, file, indent=2)
+            json.dump(state, file, indent=2, allow_nan=False)
             file.write("\n")
             file.flush()
             os.fsync(file.fileno())
@@ -147,7 +147,7 @@ def complete_final_evaluation_state(state_path):
 
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as file:
-            json.dump(completed_state, file, indent=2)
+            json.dump(completed_state, file, indent=2, allow_nan=False)
             file.write("\n")
             file.flush()
             os.fsync(file.fileno())
@@ -325,7 +325,7 @@ def select_primary_model(validation_results):
 
 def write_json(path, content):
     with open(path, "w") as file:
-        json.dump(content, file, indent=2)
+        json.dump(content, file, indent=2, allow_nan=False)
 
 
 if __name__ == "__main__":

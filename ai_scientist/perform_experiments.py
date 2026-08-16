@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import os.path as osp
 import shutil
@@ -13,6 +14,188 @@ MAX_STDERR_OUTPUT = 1500
 FINAL_EVALUATION_STATE_FILENAME = "FINAL_EVALUATION_STATE.json"
 EXPERIMENT_PROTOCOL_FILENAME = "experiment_protocol.json"
 FAILURE_INFO_FILENAME = "failure_info.json"
+
+
+class OutputValidationError(ValueError):
+    """Raised when an experiment artifact violates its output contract."""
+
+
+def _reject_nonfinite_json_constant(value):
+    raise OutputValidationError(
+        f"non-standard numeric constant {value!r} is not allowed"
+    )
+
+
+def load_json_strict(path, description="JSON file"):
+    try:
+        with open(path, encoding="utf-8") as file:
+            return json.load(
+                file,
+                parse_constant=_reject_nonfinite_json_constant,
+            )
+    except (OSError, json.JSONDecodeError, OutputValidationError) as error:
+        raise OutputValidationError(
+            f"Invalid {description} at {path}: {error}"
+        ) from error
+
+
+def _validate_finite_number(value, location, nonnegative=False):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise OutputValidationError(
+            f"{location} must be a finite number, not {type(value).__name__}."
+        )
+    if not math.isfinite(value):
+        raise OutputValidationError(f"{location} must be finite.")
+    if nonnegative and value < 0:
+        raise OutputValidationError(f"{location} must not be negative.")
+
+
+def validate_final_info(results, required_metrics=None):
+    """Validate legacy scalar and model-oriented final_info schemas."""
+    if not isinstance(results, dict) or not results:
+        raise OutputValidationError(
+            "final_info.json must be a non-empty JSON object."
+        )
+
+    required_metrics = set(required_metrics or ())
+
+    for entry_name, entry in results.items():
+        location = f"final_info.json entry {entry_name!r}"
+        if not isinstance(entry_name, str) or not entry_name:
+            raise OutputValidationError(
+                "final_info.json entry names must be non-empty strings."
+            )
+        if not isinstance(entry, dict):
+            raise OutputValidationError(f"{location} must be an object.")
+        if "means" not in entry:
+            raise OutputValidationError(f"{location} is missing 'means'.")
+
+        means = entry["means"]
+        stds = entry.get("stds")
+
+        if isinstance(means, dict):
+            if not means:
+                raise OutputValidationError(
+                    f"{location}.means must be a non-empty metric object."
+                )
+            for metric_name, value in means.items():
+                if not isinstance(metric_name, str) or not metric_name:
+                    raise OutputValidationError(
+                        f"{location}.means metric names must be non-empty strings."
+                    )
+                _validate_finite_number(
+                    value,
+                    f"{location}.means[{metric_name!r}]",
+                )
+
+            missing = sorted(required_metrics - means.keys())
+            if missing:
+                raise OutputValidationError(
+                    f"{location}.means is missing required metrics {missing}."
+                )
+
+            if stds is not None:
+                if not isinstance(stds, dict) or not stds:
+                    raise OutputValidationError(
+                        f"{location}.stds must be a non-empty metric object when present."
+                    )
+                for metric_name, value in stds.items():
+                    _validate_finite_number(
+                        value,
+                        f"{location}.stds[{metric_name!r}]",
+                        nonnegative=True,
+                    )
+        else:
+            if required_metrics:
+                raise OutputValidationError(
+                    f"{location} must use model-oriented metric objects."
+                )
+            _validate_finite_number(means, f"{location}.means")
+            if stds is not None:
+                _validate_finite_number(
+                    stds,
+                    f"{location}.stds",
+                    nonnegative=True,
+                )
+
+    return results
+
+
+def load_final_info(path, required_metrics=None):
+    results = load_json_strict(path, "final_info.json")
+    return validate_final_info(results, required_metrics=required_metrics)
+
+
+def validate_protocol_run_outputs(run_dir, protocol, expected_phase, run_name):
+    required_metrics = protocol.get("required_metrics", [])
+    results = load_final_info(
+        osp.join(run_dir, "final_info.json"),
+        required_metrics=required_metrics,
+    )
+    metadata = load_json_strict(
+        osp.join(run_dir, protocol["final_metadata_filename"]),
+        "experiment metadata",
+    )
+    evaluation = load_json_strict(
+        osp.join(run_dir, "evaluation_data.json"),
+        "evaluation data",
+    )
+
+    if not isinstance(metadata, dict) or not isinstance(evaluation, dict):
+        raise OutputValidationError(
+            "Experiment metadata and evaluation data must be JSON objects."
+        )
+
+    expected_split = "final_test" if expected_phase == "final_test" else "validation"
+    expected_metadata = {
+        "phase": expected_phase,
+        "run_name": run_name,
+        "final_evaluation": expected_phase == "final_test",
+    }
+    for field, expected in expected_metadata.items():
+        if metadata.get(field) != expected:
+            raise OutputValidationError(
+                f"Metadata field {field!r} must equal {expected!r} for {run_name}."
+            )
+
+    if expected_phase == "development" and (
+        metadata.get("test_labels_accessed") is True
+        or evaluation.get("evaluation_split") == "final_test"
+    ):
+        raise OutputValidationError(
+            f"Development output {run_name} contains final-test phase markers."
+        )
+    if evaluation.get("evaluation_split") != expected_split:
+        raise OutputValidationError(
+            f"evaluation_split must be {expected_split!r} for metadata phase "
+            f"{expected_phase!r}."
+        )
+
+    y_true = evaluation.get("y_true")
+    predictions = evaluation.get("predictions")
+    primary_model = evaluation.get("primary_model")
+    if not isinstance(y_true, list) or not isinstance(predictions, dict):
+        raise OutputValidationError(
+            "evaluation_data.json requires y_true list and predictions object."
+        )
+    if primary_model not in predictions:
+        raise OutputValidationError(
+            "evaluation_data.json primary_model must exist in predictions."
+        )
+    expected_length = len(y_true)
+    for model_name, values in predictions.items():
+        if not isinstance(values, list) or len(values) != expected_length:
+            raise OutputValidationError(
+                f"Prediction vector for model {model_name!r} must match y_true length."
+            )
+    for field in ("angle_of_attack", "frequency"):
+        values = evaluation.get(field)
+        if not isinstance(values, list) or len(values) != expected_length:
+            raise OutputValidationError(
+                f"evaluation_data.json {field} vector must match y_true length."
+            )
+
+    return results, metadata, evaluation
 
 
 coder_prompt = """Your goal is to implement the following idea: {title}.
@@ -164,6 +347,7 @@ def preserve_failed_run(cwd, run_num, failure_kind, details):
             },
             file,
             indent=2,
+            allow_nan=False,
         )
         file.write("\n")
 
@@ -181,12 +365,12 @@ def load_experiment_protocol(folder_name):
         return None
 
     try:
-        with open(protocol_path, encoding="utf-8") as file:
-            protocol = json.load(file)
-    except json.JSONDecodeError as error:
-        raise ValueError(
-            f"Malformed {EXPERIMENT_PROTOCOL_FILENAME}: {error}"
-        ) from error
+        protocol = load_json_strict(
+            protocol_path,
+            EXPERIMENT_PROTOCOL_FILENAME,
+        )
+    except OutputValidationError as error:
+        raise ValueError(str(error)) from error
 
     if not isinstance(protocol, dict):
         raise ValueError(
@@ -201,6 +385,8 @@ def load_experiment_protocol(folder_name):
         "final_evaluation_required",
         "final_metadata_filename",
         "final_state_filename",
+        "required_metrics",
+        "expected_figure_filenames",
     }
     missing_fields = sorted(required_fields - protocol.keys())
 
@@ -280,6 +466,27 @@ def load_experiment_protocol(folder_name):
                 "must be a non-empty filename without directory components."
             )
 
+    for field in ("required_metrics", "expected_figure_filenames"):
+        values = protocol[field]
+        if (
+            not isinstance(values, list)
+            or not values
+            or any(
+                not isinstance(value, str)
+                or not value
+                or (
+                    field == "expected_figure_filenames"
+                    and osp.basename(value) != value
+                )
+                for value in values
+            )
+            or values != list(dict.fromkeys(values))
+        ):
+            raise ValueError(
+                f"Malformed {EXPERIMENT_PROTOCOL_FILENAME}: {field} must be "
+                "a non-empty list of unique names."
+            )
+
     return protocol
 
 
@@ -287,49 +494,15 @@ def validate_baseline(folder_name, protocol):
     baseline_run_number = protocol["baseline_run_number"]
     baseline_run_name = f"run_{baseline_run_number}"
     baseline_dir = osp.join(folder_name, baseline_run_name)
-    final_info_path = osp.join(baseline_dir, "final_info.json")
-    metadata_path = osp.join(
-        baseline_dir,
-        protocol["final_metadata_filename"],
-    )
-
     try:
-        with open(final_info_path, encoding="utf-8") as file:
-            final_info = json.load(file)
-    except (OSError, json.JSONDecodeError) as error:
-        raise ValueError(
-            f"invalid baseline results at {final_info_path}: {error}"
-        ) from error
-
-    if not isinstance(final_info, dict):
-        raise ValueError(
-            f"invalid baseline results at {final_info_path}: root must be an object"
+        final_info, _, _ = validate_protocol_run_outputs(
+            baseline_dir,
+            protocol,
+            "development",
+            baseline_run_name,
         )
-
-    try:
-        with open(metadata_path, encoding="utf-8") as file:
-            metadata = json.load(file)
-    except (OSError, json.JSONDecodeError) as error:
-        raise ValueError(
-            f"invalid baseline metadata at {metadata_path}: {error}"
-        ) from error
-
-    if not isinstance(metadata, dict):
-        raise ValueError(
-            f"invalid baseline metadata at {metadata_path}: root must be an object"
-        )
-
-    expected_metadata = {
-        "phase": "development",
-        "run_name": baseline_run_name,
-        "final_evaluation": False,
-    }
-    for field, expected_value in expected_metadata.items():
-        if metadata.get(field) != expected_value:
-            raise ValueError(
-                f"invalid baseline metadata: {field!r} must equal "
-                f"{expected_value!r}"
-            )
+    except OutputValidationError as error:
+        raise ValueError(f"invalid baseline: {error}") from error
 
     return final_info
 
@@ -361,56 +534,25 @@ def validate_final_postconditions(folder_name, protocol):
     final_run_number = protocol["final_run_number"]
     final_run_name = f"run_{final_run_number}"
     final_run_dir = osp.join(folder_name, final_run_name)
-    final_info_path = osp.join(final_run_dir, "final_info.json")
-    metadata_path = osp.join(
-        final_run_dir,
-        protocol["final_metadata_filename"],
-    )
     state_path = osp.join(
         folder_name,
         protocol["final_state_filename"],
     )
 
     try:
-        with open(final_info_path, encoding="utf-8") as file:
-            json.load(file)
-    except (OSError, json.JSONDecodeError) as error:
-        print(
-            f"Final postcondition failed: invalid {final_info_path}: {error}"
+        validate_protocol_run_outputs(
+            final_run_dir,
+            protocol,
+            "final_test",
+            final_run_name,
         )
+    except OutputValidationError as error:
+        print(f"Final postcondition failed: {error}")
         return False
 
     try:
-        with open(metadata_path, encoding="utf-8") as file:
-            metadata = json.load(file)
-    except (OSError, json.JSONDecodeError) as error:
-        print(
-            f"Final postcondition failed: invalid {metadata_path}: {error}"
-        )
-        return False
-
-    if not isinstance(metadata, dict):
-        print("Final postcondition failed: final metadata must be an object.")
-        return False
-
-    expected_metadata = {
-        "phase": "final_test",
-        "run_name": final_run_name,
-        "final_evaluation": True,
-    }
-
-    for field, expected_value in expected_metadata.items():
-        if metadata.get(field) != expected_value:
-            print(
-                "Final postcondition failed: metadata field "
-                f"{field!r} must equal {expected_value!r}."
-            )
-            return False
-
-    try:
-        with open(state_path, encoding="utf-8") as file:
-            state = json.load(file)
-    except (OSError, json.JSONDecodeError) as error:
+        state = load_json_strict(state_path, "final-evaluation state")
+    except OutputValidationError as error:
         print(
             f"Final postcondition failed: invalid {state_path}: {error}"
         )
@@ -435,6 +577,7 @@ def run_experiment(
     cwd = osp.abspath(
         folder_name
     )
+    protocol = load_experiment_protocol(cwd)
 
     run_name, run_dir, snapshot_path = refuse_existing_run_targets(
         cwd,
@@ -585,9 +728,27 @@ Fix only the missing or incompatible final output generation.
         # --------------------------------------------------------
 
         try:
-            with open(final_info_path, "r", encoding="utf-8") as f:
-                results = json.load(f)
-        except (OSError, json.JSONDecodeError) as error:
+            if protocol is None:
+                results = load_final_info(final_info_path)
+            else:
+                if run_num == protocol["final_run_number"]:
+                    expected_phase = "final_test"
+                elif run_num in (
+                    [protocol["baseline_run_number"]]
+                    + protocol["development_run_numbers"]
+                ):
+                    expected_phase = "development"
+                else:
+                    raise OutputValidationError(
+                        f"Run number {run_num} is not declared by the protocol."
+                    )
+                results, _, _ = validate_protocol_run_outputs(
+                    run_dir,
+                    protocol,
+                    expected_phase,
+                    run_name,
+                )
+        except OutputValidationError as error:
             preserve_failed_run(
                 cwd,
                 run_num,
@@ -601,23 +762,6 @@ Fix only the missing or incompatible final output generation.
                 1,
                 "Run produced an invalid final_info.json. Fix its JSON output "
                 "while preserving the intended experiment.",
-            )
-
-        if not isinstance(results, dict):
-            preserve_failed_run(
-                cwd,
-                run_num,
-                "invalid_final_info",
-                {
-                    "return_code": result.returncode,
-                    "error": "JSON root must be an object",
-                },
-            )
-            return (
-                1,
-                "Run produced an invalid final_info.json: its JSON root must "
-                "be an object. Fix the output while preserving the intended "
-                "experiment.",
             )
 
         if not return_feedback:
@@ -714,6 +858,7 @@ Preserve the scientific purpose of the experiment.
 def run_plotting(
     folder_name,
     timeout=600,
+    protocol=None,
 ):
 
     cwd = osp.abspath(
@@ -724,22 +869,43 @@ def run_plotting(
         "python",
         "plot.py",
     ]
+    expected_figures = (
+        protocol.get("expected_figure_filenames", [])
+        if protocol is not None
+        else []
+    )
+
+    def figure_signature(filename):
+        path = osp.join(cwd, filename)
+        if not osp.isfile(path):
+            return None
+        stat = os.stat(path)
+        return (stat.st_mtime_ns, stat.st_size)
+
+    before_signatures = {
+        filename: figure_signature(filename)
+        for filename in expected_figures
+    }
 
     try:
 
         result = subprocess.run(
             command,
             cwd=cwd,
+            stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
             timeout=timeout,
         )
 
-        if result.stderr:
-            print(
-                result.stderr,
-                file=sys.stderr,
-            )
+        stdout = getattr(result, "stdout", "") or ""
+        stderr = getattr(result, "stderr", "") or ""
+        combined_output = "\n".join(part for part in (stdout, stderr) if part)
+        bounded_output = combined_output[-MAX_STDERR_OUTPUT:]
+        if stdout:
+            print(stdout[-MAX_STDERR_OUTPUT:])
+        if stderr:
+            print(stderr[-MAX_STDERR_OUTPUT:], file=sys.stderr)
 
         if result.returncode != 0:
 
@@ -750,10 +916,34 @@ def run_plotting(
 
             next_prompt = (
                 "Plotting failed with the following error:\n\n"
-                f"{result.stderr}"
+                f"{bounded_output}"
             )
 
         else:
+            if protocol is not None:
+                final_run_name = f"run_{protocol['final_run_number']}"
+                try:
+                    validate_protocol_run_outputs(
+                        osp.join(cwd, final_run_name),
+                        protocol,
+                        "final_test",
+                        final_run_name,
+                    )
+                except OutputValidationError as error:
+                    return 1, f"Plotting output validation failed: {error}"
+
+                changed_figures = [
+                    filename
+                    for filename in expected_figures
+                    if figure_signature(filename) is not None
+                    and figure_signature(filename) != before_signatures[filename]
+                ]
+                if not changed_figures:
+                    return (
+                        1,
+                        "Plotting did not create or refresh any expected "
+                        "current-study figure.",
+                    )
 
             next_prompt = ""
 
@@ -1003,7 +1193,8 @@ def perform_experiments(
             # Run the frozen plotting implementation once, only after all
             # final postconditions have passed.
             plotting_return_code, _ = run_plotting(
-                folder_name
+                folder_name,
+                protocol=protocol,
             )
 
             if plotting_return_code != 0:
@@ -1192,6 +1383,7 @@ We will run:
         print(
             "Plotting did not complete successfully."
         )
+        return False
 
     # ============================================================
     # NOTES

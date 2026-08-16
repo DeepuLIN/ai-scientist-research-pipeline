@@ -17,6 +17,7 @@ from ai_scientist.generate_ideas import generate_ideas, check_idea_novelty
 from ai_scientist.llm import create_client, AVAILABLE_LLMS
 from ai_scientist.perform_experiments import (
     load_experiment_protocol,
+    load_final_info,
     perform_experiments,
     prepare_baseline,
     validate_baseline,
@@ -195,8 +196,15 @@ def do_idea(
     assert not osp.exists(folder_name), f"Folder {folder_name} already exists."
     destination_dir = folder_name
     shutil.copytree(base_dir, destination_dir, dirs_exist_ok=True)
-    with open(osp.join(base_dir, "run_0", "final_info.json"), "r") as f:
-        baseline_results = json.load(f)
+    baseline_protocol = load_experiment_protocol(base_dir)
+    baseline_results = load_final_info(
+        osp.join(base_dir, "run_0", "final_info.json"),
+        required_metrics=(
+            baseline_protocol.get("required_metrics", [])
+            if baseline_protocol is not None
+            else None
+        ),
+    )
     # Check if baseline_results is a dictionary before extracting means
     if isinstance(baseline_results, dict):
         baseline_results = {k: v["means"] for k, v in baseline_results.items()}
@@ -299,9 +307,19 @@ def do_idea(
                 auto_lint=False,
             )
             try:
-                perform_writeup(idea, folder_name, coder, client, client_model, engine=args.engine)
+                writeup_success = perform_writeup(
+                    idea,
+                    folder_name,
+                    coder,
+                    client,
+                    client_model,
+                    engine=args.engine,
+                )
             except Exception as e:
                 print(f"Failed to perform writeup: {e}")
+                return False
+            if not writeup_success:
+                print("Failed to generate the LaTeX paper.")
                 return False
             print("Done writeup")
         else:
@@ -343,9 +361,12 @@ def do_idea(
             print(f"*Starting Improvement*")
             try:
                 perform_improvement(review, coder)
-                generate_latex(
+                improvement_success = generate_latex(
                     coder, folder_name, f"{folder_name}/{idea['Name']}_improved.pdf"
                 )
+                if not improvement_success:
+                    print("Failed to generate the improved LaTeX paper.")
+                    return False
                 paper_text = load_paper(f"{folder_name}/{idea['Name']}_improved.pdf")
                 review = perform_review(
                     paper_text,
