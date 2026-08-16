@@ -1,0 +1,16 @@
+{
+  "baseline_run_number": 0,
+  "baseline_required": true,
+  "development_run_numbers": [1, 2, 3, 4],
+  "final_run_number": 5,
+  "final_evaluation_required": true,
+  "final_metadata_filename": "experiment_metadata.json",
+  "final_state_filename": "FINAL_EVALUATION_STATE.json",
+  "required_metrics": ["rmse", "mae", "r2"],
+  "expected_figure_filenames": [
+    "final_test_model_comparison.png",
+    "final_test_prediction_scatter.png",
+    "final_test_residual_scatter.png",
+    "final_test_rmse_by_angle.png"
+  ]
+}

@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import warnings
 
 import anthropic
 import backoff
@@ -9,21 +10,40 @@ import google.generativeai as genai
 from google.generativeai.types import GenerationConfig
 
 MAX_NUM_TOKENS = 4096
-
-AVAILABLE_LLMS = [
-    # Anthropic models
-    "claude-3-5-sonnet-20240620",
-    "claude-3-5-sonnet-20241022",
-    # OpenAI models
+CURRENT_LLMS = [
+    # Recommended/current provider identifiers.
+    "claude-sonnet-5",
+    "gpt-5.6-luna",
+    "gpt-5.6-terra",
+    "gpt-5.6-sol",
+    "gpt-5",
     "gpt-4o-mini",
     "gpt-4o-mini-2024-07-18",
-    "gpt-4o",
-    "gpt-4o-2024-05-13",
-    "gpt-4o-2024-08-06",
     "gpt-4.1",
     "gpt-4.1-2025-04-14",
     "gpt-4.1-mini",
     "gpt-4.1-mini-2025-04-14",
+    # Public repository alias for the official OpenRouter identifier
+    # meta-llama/llama-3.1-405b-instruct.
+    "llama3.1-405b",
+    "bedrock/anthropic.claude-sonnet-5",
+    "vertex_ai/claude-sonnet-5",
+    "deepseek-v4-flash",
+    "deepseek-v4-pro",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-pro",
+]
+
+# Legacy compatibility aliases retained so existing Sakana commands continue
+# to parse. Providers may have retired these identifiers; create_client emits a
+# warning but never redirects one to a scientifically different model.
+LEGACY_LLMS = [
+    "claude-3-5-sonnet-20240620",
+    "claude-3-5-sonnet-20241022",
+    "gpt-4o",
+    "gpt-4o-2024-05-13",
+    "gpt-4o-2024-08-06",
     "gpt-4.1-nano",
     "gpt-4.1-nano-2025-04-14",
     "o1",
@@ -33,25 +53,19 @@ AVAILABLE_LLMS = [
     "o1-mini-2024-09-12",
     "o3-mini",
     "o3-mini-2025-01-31",
-    # OpenRouter models
-    "llama3.1-405b",
-    # Anthropic Claude models via Amazon Bedrock
     "bedrock/anthropic.claude-3-sonnet-20240229-v1:0",
     "bedrock/anthropic.claude-3-5-sonnet-20240620-v1:0",
     "bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0",
     "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
     "bedrock/anthropic.claude-3-opus-20240229-v1:0",
-    # Anthropic Claude models Vertex AI
     "vertex_ai/claude-3-opus@20240229",
     "vertex_ai/claude-3-5-sonnet@20240620",
     "vertex_ai/claude-3-5-sonnet-v2@20241022",
     "vertex_ai/claude-3-sonnet@20240229",
     "vertex_ai/claude-3-haiku@20240307",
-    # DeepSeek models
     "deepseek-chat",
     "deepseek-coder",
     "deepseek-reasoner",
-    # Google Gemini models
     "gemini-1.5-flash",
     "gemini-1.5-pro",
     "gemini-2.0-flash",
@@ -60,6 +74,111 @@ AVAILABLE_LLMS = [
     "gemini-2.5-pro-preview-03-25",
     "gemini-2.5-pro-exp-03-25",
 ]
+
+AVAILABLE_LLMS = CURRENT_LLMS + LEGACY_LLMS
+
+SUPPORTED_CLAUDE_MODELS = {
+    "claude-sonnet-5",
+    "anthropic.claude-sonnet-5",
+    "claude-3-5-sonnet-20240620",
+    "claude-3-5-sonnet-20241022",
+    "anthropic.claude-3-sonnet-20240229-v1:0",
+    "anthropic.claude-3-5-sonnet-20240620-v1:0",
+    "anthropic.claude-3-5-sonnet-20241022-v2:0",
+    "anthropic.claude-3-haiku-20240307-v1:0",
+    "anthropic.claude-3-opus-20240229-v1:0",
+    "claude-3-opus@20240229",
+    "claude-3-5-sonnet@20240620",
+    "claude-3-5-sonnet-v2@20241022",
+    "claude-3-sonnet@20240229",
+    "claude-3-haiku@20240307",
+}
+
+
+def get_model_request_capabilities(model):
+    """Return the supported Chat Completions parameters for a model."""
+    if model.startswith(("gpt-5", "o1", "o3")):
+        return {
+            "max_tokens_parameter": "max_completion_tokens",
+            "temperature": False,
+            "seed": False,
+            "stop": False,
+            "n": False,
+            "system_role": "user" if model.startswith(("o1", "o3")) else "system",
+        }
+    if model.startswith(("gpt-4o", "gpt-4.1")):
+        return {
+            "max_tokens_parameter": "max_tokens",
+            "temperature": True,
+            "seed": True,
+            "stop": True,
+            "n": True,
+            "system_role": "system",
+        }
+    if model == "meta-llama/llama-3.1-405b-instruct":
+        return {
+            "max_tokens_parameter": "max_tokens",
+            "temperature": True,
+            "seed": False,
+            "stop": True,
+            "n": True,
+            "system_role": "system",
+        }
+    if model in {
+        "deepseek-chat",
+        "deepseek-coder",
+        "deepseek-reasoner",
+        "deepseek-v4-flash",
+        "deepseek-v4-pro",
+    }:
+        return {
+            "max_tokens_parameter": "max_tokens",
+            "temperature": model != "deepseek-reasoner",
+            "seed": False,
+            "stop": model != "deepseek-reasoner",
+            "n": False,
+            "system_role": "system",
+        }
+    if model.startswith("gemini-"):
+        return {
+            "max_tokens_parameter": "max_tokens",
+            "temperature": True,
+            "seed": False,
+            "stop": False,
+            "n": False,
+            "system_role": "system",
+        }
+    raise ValueError(f"Model {model!r} has no supported request configuration.")
+
+
+def build_chat_completion_request(
+    model,
+    system_message,
+    message_history,
+    temperature,
+    n_responses=1,
+):
+    capabilities = get_model_request_capabilities(model)
+    if n_responses != 1 and not capabilities["n"]:
+        raise ValueError(f"Model {model!r} does not support batched n responses.")
+
+    request = {
+        "model": model,
+        "messages": [
+            {"role": capabilities["system_role"], "content": system_message},
+            *message_history,
+        ],
+        capabilities["max_tokens_parameter"]: MAX_NUM_TOKENS,
+    }
+    if capabilities["temperature"]:
+        request["temperature"] = temperature
+    if capabilities["seed"]:
+        request["seed"] = 0
+    if capabilities["stop"]:
+        request["stop"] = None
+    if capabilities["n"]:
+        request["n"] = n_responses
+    return request
 
 
 # Get N responses from a single message, used for ensembling.
@@ -77,42 +196,30 @@ def get_batch_responses_from_llm(
     if msg_history is None:
         msg_history = []
 
-    if 'gpt' in model:
+    capabilities = None
+    try:
+        capabilities = get_model_request_capabilities(model)
+    except ValueError:
+        pass
+
+    if capabilities is not None and capabilities["n"]:
         new_msg_history = msg_history + [{"role": "user", "content": msg}]
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": system_message},
-                *new_msg_history,
-            ],
-            temperature=temperature,
-            max_tokens=MAX_NUM_TOKENS,
-            n=n_responses,
-            stop=None,
-            seed=0,
+        request = build_chat_completion_request(
+            model,
+            system_message,
+            new_msg_history,
+            temperature,
+            n_responses=n_responses,
         )
+        response = client.chat.completions.create(**request)
         content = [r.message.content for r in response.choices]
         new_msg_history = [
-            new_msg_history + [{"role": "assistant", "content": c}] for c in content
-        ]
-    elif model == "llama-3-1-405b-instruct":
-        new_msg_history = msg_history + [{"role": "user", "content": msg}]
-        response = client.chat.completions.create(
-            model="meta-llama/llama-3.1-405b-instruct",
-            messages=[
-                {"role": "system", "content": system_message},
-                *new_msg_history,
-            ],
-            temperature=temperature,
-            max_tokens=MAX_NUM_TOKENS,
-            n=n_responses,
-            stop=None,
-        )
-        content = [r.message.content for r in response.choices]
-        new_msg_history = [
-            new_msg_history + [{"role": "assistant", "content": c}] for c in content
+            new_msg_history + [{"role": "assistant", "content": c}]
+            for c in content
         ]
     else:
+        if capabilities is None and model not in SUPPORTED_CLAUDE_MODELS:
+            raise ValueError(f"Model {model!r} is not supported.")
         content, new_msg_history = [], []
         for _ in range(n_responses):
             c, hist = get_response_from_llm(
@@ -121,7 +228,7 @@ def get_batch_responses_from_llm(
                 model,
                 system_message,
                 print_debug=False,
-                msg_history=None,
+                msg_history=msg_history,
                 temperature=temperature,
             )
             content.append(c)
@@ -152,7 +259,7 @@ def get_response_from_llm(
     if msg_history is None:
         msg_history = []
 
-    if "claude" in model:
+    if model in SUPPORTED_CLAUDE_MODELS:
         new_msg_history = msg_history + [
             {
                 "role": "user",
@@ -183,96 +290,17 @@ def get_response_from_llm(
                 ],
             }
         ]
-    elif 'gpt' in model:
-        new_msg_history = msg_history + [{"role": "user", "content": msg}]
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": system_message},
-                *new_msg_history,
-            ],
-            temperature=temperature,
-            max_tokens=MAX_NUM_TOKENS,
-            n=1,
-            stop=None,
-            seed=0,
-        )
-        content = response.choices[0].message.content
-        new_msg_history = new_msg_history + [{"role": "assistant", "content": content}]
-    elif "o1" in model or "o3" in model:
-        new_msg_history = msg_history + [{"role": "user", "content": msg}]
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "user", "content": system_message},
-                *new_msg_history,
-            ],
-            temperature=1,
-            max_completion_tokens=MAX_NUM_TOKENS,
-            n=1,
-            seed=0,
-        )
-        content = response.choices[0].message.content
-        new_msg_history = new_msg_history + [{"role": "assistant", "content": content}]
-    elif model in ["meta-llama/llama-3.1-405b-instruct", "llama-3-1-405b-instruct"]:
-        new_msg_history = msg_history + [{"role": "user", "content": msg}]
-        response = client.chat.completions.create(
-            model="meta-llama/llama-3.1-405b-instruct",
-            messages=[
-                {"role": "system", "content": system_message},
-                *new_msg_history,
-            ],
-            temperature=temperature,
-            max_tokens=MAX_NUM_TOKENS,
-            n=1,
-            stop=None,
-        )
-        content = response.choices[0].message.content
-        new_msg_history = new_msg_history + [{"role": "assistant", "content": content}]
-    elif model in ["deepseek-chat", "deepseek-coder"]:
-        new_msg_history = msg_history + [{"role": "user", "content": msg}]
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": system_message},
-                *new_msg_history,
-            ],
-            temperature=temperature,
-            max_tokens=MAX_NUM_TOKENS,
-            n=1,
-            stop=None,
-        )
-        content = response.choices[0].message.content
-        new_msg_history = new_msg_history + [{"role": "assistant", "content": content}]
-    elif model in ["deepseek-reasoner"]:
-        new_msg_history = msg_history + [{"role": "user", "content": msg}]
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": system_message},
-                *new_msg_history,
-            ],
-            n=1,
-            stop=None,
-        )
-        content = response.choices[0].message.content
-        new_msg_history = new_msg_history + [{"role": "assistant", "content": content}]
-    elif "gemini" in model:
-        new_msg_history = msg_history + [{"role": "user", "content": msg}]
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": system_message},
-                *new_msg_history,
-            ],
-            temperature=temperature,
-            max_tokens=MAX_NUM_TOKENS,
-            n=1,
-        )
-        content = response.choices[0].message.content
-        new_msg_history = new_msg_history + [{"role": "assistant", "content": content}]
     else:
-        raise ValueError(f"Model {model} not supported.")
+        new_msg_history = msg_history + [{"role": "user", "content": msg}]
+        request = build_chat_completion_request(
+            model,
+            system_message,
+            new_msg_history,
+            temperature,
+        )
+        response = client.chat.completions.create(**request)
+        content = response.choices[0].message.content
+        new_msg_history = new_msg_history + [{"role": "assistant", "content": content}]
 
     if print_debug:
         print()
@@ -315,6 +343,20 @@ def extract_json_between_markers(llm_output):
 
 
 def create_client(model):
+    if model not in AVAILABLE_LLMS:
+        raise ValueError(
+            f"Model {model!r} is not supported. Choose one of: "
+            f"{', '.join(AVAILABLE_LLMS)}"
+        )
+
+    if model in LEGACY_LLMS:
+        warnings.warn(
+            f"Model {model!r} is a legacy compatibility identifier and may "
+            "have been retired by its provider.",
+            FutureWarning,
+            stacklevel=2,
+        )
+
     if model.startswith("claude-"):
         print(f"Using Anthropic API with model {model}.")
         return anthropic.Anthropic(), model
@@ -326,10 +368,10 @@ def create_client(model):
         client_model = model.split("/")[-1]
         print(f"Using Vertex AI with model {client_model}.")
         return anthropic.AnthropicVertex(), client_model
-    elif 'gpt' in model or "o1" in model or "o3" in model:
+    elif model.startswith(("gpt-", "o1", "o3")):
         print(f"Using OpenAI API with model {model}.")
         return openai.OpenAI(), model
-    elif model in ["deepseek-chat", "deepseek-reasoner", "deepseek-coder"]:
+    elif model.startswith("deepseek-"):
         print(f"Using OpenAI API with {model}.")
         return openai.OpenAI(
             api_key=os.environ["DEEPSEEK_API_KEY"],

@@ -1,0 +1,93 @@
+{
+  "study_status": "historical_not_protocol_certified",
+  "runs": [
+    {
+      "run_number": 1,
+      "snapshot_sha256": "ddbabd68b699875bd0dc2748322fcc33ba6e0f9a08ea8946fc349e75944f550a",
+      "phase": "development",
+      "selected_model": "random_forest",
+      "selected_configuration": {
+        "n_knots": 4,
+        "degree": 2,
+        "include_interaction": false,
+        "alpha": 1.0
+      },
+      "selected_model_validation_metrics": {
+        "rmse": 3.3362189303795224,
+        "mae": 2.548561228753326,
+        "r2": 0.79881727570005
+      },
+      "tensor_spline_validation_metrics": {
+        "rmse": 5.415703328703139,
+        "mae": 4.217384809652162,
+        "r2": 0.4698870318602955
+      }
+    },
+    {
+      "run_number": 2,
+      "snapshot_sha256": "1465382fbb167a61adcd4a5a80aa2c56490f1fbd8a103c54694e3f46ab385933",
+      "phase": "development",
+      "selected_model": "random_forest",
+      "selected_configuration": {
+        "n_knots": 6,
+        "degree": 3,
+        "include_interaction": false,
+        "alpha": 100.0
+      },
+      "selected_model_validation_metrics": {
+        "rmse": 3.3362189303795207,
+        "mae": 2.5485612287533237,
+        "r2": 0.7988172757000502
+      },
+      "tensor_spline_validation_metrics": {
+        "rmse": 3.780993157983212,
+        "mae": 2.9509306592253743,
+        "r2": 0.7416131068910796
+      }
+    },
+    {
+      "run_number": 3,
+      "snapshot_sha256": "8f8aeb1256f6de6522f5779edd22ba3a486cd6ecdeeaf1ed562c8f369db96717",
+      "phase": "development",
+      "selected_model": "random_forest",
+      "selected_configuration": {
+        "n_knots": 4,
+        "degree": 2,
+        "include_interaction": false,
+        "alpha": 25.0
+      },
+      "selected_model_validation_metrics": {
+        "rmse": 3.336218930379522,
+        "mae": 2.5485612287533264,
+        "r2": 0.7988172757000498
+      },
+      "tensor_spline_validation_metrics": {
+        "rmse": 3.5538795717056018,
+        "mae": 2.605446266922886,
+        "r2": 0.7717219726079971
+      }
+    },
+    {
+      "run_number": 4,
+      "snapshot_sha256": "64fa9eb37fe4a97cfbcc7885eb65e29e1e212703c44fff78cc6639782ddddd01",
+      "phase": "development",
+      "selected_model": "random_forest",
+      "selected_configuration": {
+        "n_knots": 4,
+        "degree": 2,
+        "include_interaction": false,
+        "alpha": 25.0
+      },
+      "selected_model_validation_metrics": {
+        "rmse": 3.336218930379522,
+        "mae": 2.5485612287533277,
+        "r2": 0.79881727570005
+      },
+      "tensor_spline_validation_metrics": {
+        "rmse": 3.5538795717056018,
+        "mae": 2.605446266922886,
+        "r2": 0.7717219726079971
+      }
+    }
+  ]
+}

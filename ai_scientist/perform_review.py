@@ -389,7 +389,38 @@ def perform_improvement(review, coder):
 {review}
 """
 
-Improve the text using the review.'''.format(
+Improve the manuscript using the review as guidance.
+
+IMPORTANT:
+
+- Use the review to identify genuine scientific, methodological, and presentation
+  issues, but do not copy or paraphrase reviewer-style judgments into the paper.
+
+- Do not mention the reviewer, review feedback, scores, acceptance, rejection,
+  strengths, weaknesses, or conference decisions in the manuscript.
+
+- Do not insert self-evaluative statements such as:
+  "the technical novelty is limited",
+  "the contribution is incremental",
+  "no fundamentally new methodology is introduced",
+  or similar reviewer-style judgments.
+
+- In particular, do not place reviewer judgments about novelty, significance,
+  contribution, acceptance, or paper quality in the Abstract or Introduction.
+
+- Translate valid criticism into normal scientific writing. For example, if
+  external validation is missing, state this factually as a limitation or future
+  work. If improvements are modest, report the experimental results accurately
+  without judging the overall value of the work.
+
+- Never invent new experiments, results, statistical tests, citations, or
+  evidence to satisfy the review.
+
+- Preserve correct existing content whenever possible and make targeted edits.
+
+Improve the paper accordingly.
+'''.format(
         review=json.dumps(review)
     )
+
     coder_out = coder.run(improvement_prompt)
