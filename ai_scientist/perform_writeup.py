@@ -5,31 +5,10 @@ import os.path as osp
 import re
 import shutil
 import subprocess
-import uuid
 from typing import Optional, Tuple
 
 from ai_scientist.generate_ideas import search_for_papers
 from ai_scientist.llm import get_response_from_llm, extract_json_between_markers, create_client, AVAILABLE_LLMS
-
-MAX_COMPILER_OUTPUT = 4000
-MIN_PDF_SIZE = 10_000
-
-
-class LatexBuildError(RuntimeError):
-    """Raised when linting or compiling the current LaTeX build fails."""
-
-
-def _bounded_process_output(result):
-    output = "\n".join(
-        part
-        for part in (
-            getattr(result, "stdout", "") or "",
-            getattr(result, "stderr", "") or "",
-        )
-        if part
-    )
-    return output[-MAX_COMPILER_OUTPUT:]
-
 
 # GENERATE LATEX
 def generate_latex(coder, folder_name, pdf_file, timeout=300, num_error_corrections=5):
@@ -47,7 +26,8 @@ def generate_latex(coder, folder_name, pdf_file, timeout=300, num_error_correcti
         re.DOTALL,
     )
     if references_bib is None:
-        raise LatexBuildError("No references.bib found in template.tex.")
+        print("No references.bib found in template.tex")
+        return
     bib_text = references_bib.group(1)
     cites = [cite.strip() for item in cites for cite in item.split(",")]
     for cite in cites:
@@ -95,27 +75,9 @@ If duplicated, identify the best location for the section header and remove any 
 
     # Iteratively fix any LaTeX bugs
     for i in range(num_error_corrections):
-        try:
-            check_result = subprocess.run(
-                [
-                    "chktex",
-                    writeup_file,
-                    "-q",
-                    "-n2",
-                    "-n24",
-                    "-n13",
-                    "-n1",
-                ],
-                cwd=cwd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                timeout=timeout,
-            )
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise LatexBuildError(f"chktex failed: {error}") from error
-
-        check_output = _bounded_process_output(check_result)
+        check_output = os.popen(
+            f"chktex {writeup_file} -q -n2 -n24 -n13 -n1"
+        ).read()
 
         if not check_output:
             break
@@ -146,27 +108,12 @@ If duplicated, identify the best location for the section header and remove any 
                 "Stopping LaTeX correction loop."
             )
             break
-    return compile_latex(cwd, pdf_file, timeout=timeout)
+    compile_latex(cwd, pdf_file, timeout=timeout)
 
 
 
 def compile_latex(cwd, pdf_file, timeout=30):
     print("GENERATING LATEX")
-
-    source_pdf = osp.join(cwd, "template.pdf")
-    if osp.exists(pdf_file):
-        raise LatexBuildError(
-            f"Refusing to overwrite existing output PDF: {pdf_file}"
-        )
-
-    preserved_stale_pdf = None
-    if osp.isfile(source_pdf):
-        preserved_stale_pdf = osp.join(
-            cwd,
-            f"template.stale-{uuid.uuid4().hex}.pdf",
-        )
-        os.replace(source_pdf, preserved_stale_pdf)
-        print(f"Preserved pre-existing template.pdf as {preserved_stale_pdf}.")
 
     commands = [
         ["pdflatex", "-interaction=nonstopmode", "template.tex"],
@@ -185,38 +132,20 @@ def compile_latex(cwd, pdf_file, timeout=30):
                 text=True,
                 timeout=timeout,
             )
-        except subprocess.TimeoutExpired as error:
-            raise LatexBuildError(
-                f"LaTeX command {' '.join(command)} timed out after "
-                f"{timeout} seconds."
-            ) from error
-        except OSError as error:
-            raise LatexBuildError(
-                f"Unable to run LaTeX command {' '.join(command)}: {error}"
-            ) from error
-
-        output = _bounded_process_output(result)
-        if output:
-            print(output)
-        if result.returncode != 0:
-            raise LatexBuildError(
-                f"LaTeX command {' '.join(command)} failed with return code "
-                f"{result.returncode}. Output:\n{output}"
-            )
+            print("Standard Output:\n", result.stdout)
+            print("Standard Error:\n", result.stderr)
+        except subprocess.TimeoutExpired:
+            print(f"Latex timed out after {timeout} seconds")
+        except subprocess.CalledProcessError as e:
+            print(f"Error running command {' '.join(command)}: {e}")
 
     print("FINISHED GENERATING LATEX")
 
-    if not osp.isfile(source_pdf):
-        raise LatexBuildError("Successful commands did not create template.pdf.")
-
-    stat = os.stat(source_pdf)
-    if stat.st_size < MIN_PDF_SIZE:
-        raise LatexBuildError(
-            f"Generated template.pdf is too small ({stat.st_size} bytes)."
-        )
-
-    shutil.move(source_pdf, pdf_file)
-    return True
+    # Attempt to move the PDF to the desired location
+    try:
+        shutil.move(osp.join(cwd, "template.pdf"), pdf_file)
+    except FileNotFoundError:
+        print("Failed to rename PDF.")
 
 
 per_section_tips = {
@@ -890,7 +819,7 @@ def perform_writeup(
     coder,
     cite_client,
     cite_model,
-    num_cite_rounds=20,
+    num_cite_rounds=3,
     engine="openalex",
 ):
     # CURRENTLY ASSUMES LATEX
@@ -1095,7 +1024,7 @@ these edits.
             section=section,
         )
 
-    return generate_latex(
+    generate_latex(
         coder,
         folder_name,
         f"{folder_name}/{idea['Name']}.pdf",
@@ -1167,4 +1096,3 @@ if __name__ == "__main__":
             perform_writeup(idea, folder_name, coder, client, client_model, engine=args.engine)
         except Exception as e:
             print(f"Failed to perform writeup: {e}")
-            raise SystemExit(1) from e

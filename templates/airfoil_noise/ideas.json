@@ -6,7 +6,7 @@
         "Interestingness": 8,
         "Feasibility": 9,
         "Novelty": 8,
-        "novel": true
+        "novel": false
     },
     {
         "Name": "hybrid_angle_kernel_ridge",
@@ -15,7 +15,7 @@
         "Interestingness": 8,
         "Feasibility": 8,
         "Novelty": 7,
-        "novel": false
+        "novel": true
     },
     {
         "Name": "angle_distance_conformal",

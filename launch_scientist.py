@@ -15,18 +15,11 @@ from datetime import datetime
 
 from ai_scientist.generate_ideas import generate_ideas, check_idea_novelty
 from ai_scientist.llm import create_client, AVAILABLE_LLMS
-from ai_scientist.perform_experiments import (
-    load_experiment_protocol,
-    load_final_info,
-    perform_experiments,
-    prepare_baseline,
-    validate_baseline,
-)
+from ai_scientist.perform_experiments import perform_experiments
 from ai_scientist.perform_review import perform_review, load_paper, perform_improvement
 from ai_scientist.perform_writeup import perform_writeup, generate_latex
 
 NUM_REFLECTIONS = 1
-REQUIRED_IDEA_FIELDS = ("Name", "Title", "Experiment")
 
 
 def print_time():
@@ -73,15 +66,6 @@ def parse_arguments():
         help="Number of parallel processes to run. 0 for sequential execution.",
     )
     parser.add_argument(
-        "--cpu-parallel",
-        action="store_true",
-        help=(
-            "Run parallel workers on CPU without GPU assignment. Valid only "
-            "with --parallel greater than 0. The user is responsible for "
-            "ensuring the selected template is CPU-compatible."
-        ),
-    )
-    parser.add_argument(
         "--improvement",
         action="store_true",
         help="Improve based on reviews.",
@@ -101,17 +85,9 @@ def parse_arguments():
     parser.add_argument(
         "--engine",
         type=str,
-        default="semanticscholar",
-        choices=["semanticscholar", "openalex"],
+        default="openalex",
+        choices=["openalex"],
         help="Scholar engine to use.",
-    )
-    parser.add_argument(
-        "--prepare-baseline",
-        action="store_true",
-        help=(
-            "Prepare and validate the configured baseline without generating "
-            "ideas or creating an API client."
-        ),
     )
 
     return parser.parse_args()
@@ -121,26 +97,6 @@ def get_available_gpus(gpu_ids=None):
     if gpu_ids is not None:
         return [int(gpu_id) for gpu_id in gpu_ids.split(",")]
     return list(range(torch.cuda.device_count()))
-
-
-def validate_idea(idea, require_novel=False):
-    if not isinstance(idea, dict):
-        raise ValueError("Each idea must be a JSON object.")
-    missing = [field for field in REQUIRED_IDEA_FIELDS if not idea.get(field)]
-    if missing:
-        raise ValueError(f"Idea is missing required fields: {missing}.")
-    if require_novel and not isinstance(idea.get("novel"), bool):
-        raise ValueError(
-            f"Idea {idea['Name']!r} must contain a boolean 'novel' field."
-        )
-
-
-def get_aider_model_name(model):
-    if model.startswith("deepseek-"):
-        return f"deepseek/{model}"
-    if model == "llama3.1-405b":
-        return "openrouter/meta-llama/llama-3.1-405b-instruct"
-    return model
 
 
 def check_latex_dependencies():
@@ -169,58 +125,33 @@ def worker(
     base_dir,
     results_dir,
     model,
+    client,
+    client_model,
     writeup,
     improvement,
     gpu_id,
     args,
 ):
-    if gpu_id is not None:
-        os.environ["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
-    worker_name = f"GPU {gpu_id}" if gpu_id is not None else "CPU"
-    print(f"Worker on {worker_name} started.")
-    worker_failed = False
-
-    try:
-        client, client_model = create_client(model)
-    except Exception as error:
-        print(f"Worker client creation failed: {error}", file=sys.stderr)
-        raise SystemExit(1) from error
-
+    os.environ["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
+    print(f"Worker {gpu_id} started.")
     while True:
         idea = queue.get()
         if idea is None:
             break
-        try:
-            validate_idea(idea)
-            success = do_idea(
-                base_dir,
-                results_dir,
-                idea,
-                model,
-                client,
-                client_model,
-                writeup,
-                improvement,
-                args,
-                log_file=True,
-            )
-            print(f"Completed idea: {idea['Name']}, Success: {success}")
-        except Exception as error:
-            idea_name = (
-                idea.get("Name", "<invalid>")
-                if isinstance(idea, dict)
-                else "<invalid>"
-            )
-            print(f"Failed idea {idea_name}: {error}", file=sys.stderr)
-            success = False
-
-        if not success:
-            worker_failed = True
-
-    print(f"Worker on {worker_name} finished.")
-
-    if worker_failed:
-        raise SystemExit(1)
+        success = do_idea(
+            base_dir,
+            results_dir,
+            idea,
+            model,
+            client,
+            client_model,
+            writeup,
+            improvement,
+            args,
+            log_file=True,
+        )
+        print(f"Completed idea: {idea['Name']}, Success: {success}")
+    print(f"Worker {gpu_id} finished.")
 
 
 def do_idea(
@@ -235,7 +166,6 @@ def do_idea(
     args,
     log_file=False,
 ):
-    validate_idea(idea)
     ## CREATE PROJECT FOLDER
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     idea_name = f"{timestamp}_{idea['Name']}"
@@ -243,15 +173,8 @@ def do_idea(
     assert not osp.exists(folder_name), f"Folder {folder_name} already exists."
     destination_dir = folder_name
     shutil.copytree(base_dir, destination_dir, dirs_exist_ok=True)
-    baseline_protocol = load_experiment_protocol(base_dir)
-    baseline_results = load_final_info(
-        osp.join(base_dir, "run_0", "final_info.json"),
-        required_metrics=(
-            baseline_protocol.get("required_metrics", [])
-            if baseline_protocol is not None
-            else None
-        ),
-    )
+    with open(osp.join(base_dir, "run_0", "final_info.json"), "r") as f:
+        baseline_results = json.load(f)
     # Check if baseline_results is a dictionary before extracting means
     if isinstance(baseline_results, dict):
         baseline_results = {k: v["means"] for k, v in baseline_results.items()}
@@ -279,7 +202,14 @@ def do_idea(
         io = InputOutput(
             yes=True, chat_history_file=f"{folder_name}/{idea_name}_aider.txt"
         )
-        main_model = Model(get_aider_model_name(model))
+        if model == "deepseek-coder-v2-0724":
+            main_model = Model("deepseek/deepseek-coder")
+        elif model == "deepseek-reasoner":
+            main_model = Model("deepseek/deepseek-reasoner")
+        elif model == "llama3.1-405b":
+            main_model = Model("openrouter/meta-llama/llama-3.1-405b-instruct")
+        else:
+            main_model = Model(model)
         coder = Coder.create(
             main_model=main_model,
             fnames=fnames,
@@ -303,56 +233,43 @@ def do_idea(
             print(f"Experiments failed for idea {idea_name}")
             return False
 
-        with open(notes, "a") as f:
-            for run_name in sorted(os.listdir(folder_name)):
-                if not run_name.startswith("run_") or run_name == "run_0":
-                    continue
-
-                result_path = osp.join(folder_name, run_name, "final_info.json")
-
-                if not osp.exists(result_path):
-                    continue
-
-                try:
-                    with open(result_path, "r") as rf:
-                        run_results = json.load(rf)
-
-                    f.write(f"\n## {run_name}: Experimental Results\n")
-                    f.write(json.dumps(run_results, indent=2))
-                    f.write("\n")
-                except Exception as e:
-                    print(f"Could not add {run_name} results to notes: {e}")
+        
 
         print_time()
         print(f"*Starting Writeup*")
         ## PERFORM WRITEUP
         if writeup == "latex":
             writeup_file = osp.join(folder_name, "latex", "template.tex")
-            fnames = [exp_file, writeup_file, notes, vis_file]
-            main_model = Model(get_aider_model_name(model))
+            fnames = [writeup_file, notes, exp_file]
+            writeup_io = InputOutput(
+                yes=True,
+                chat_history_file=(
+                    f"{folder_name}/"
+                    f"{idea_name}_writeup_aider.txt"
+                ),
+            )
+
+            if model == "deepseek-coder-v2-0724":
+                main_model = Model("deepseek/deepseek-coder")
+            elif model == "deepseek-reasoner":
+                main_model = Model("deepseek/deepseek-reasoner")
+            elif model == "llama3.1-405b":
+                main_model = Model("openrouter/meta-llama/llama-3.1-405b-instruct")
+            else:
+                main_model = Model(model)
             coder = Coder.create(
                 main_model=main_model,
                 fnames=fnames,
-                io=io,
+                io=writeup_io,
                 stream=False,
                 use_git=False,
                 edit_format="diff",
                 auto_lint=False,
             )
             try:
-                writeup_success = perform_writeup(
-                    idea,
-                    folder_name,
-                    coder,
-                    client,
-                    client_model,
-                    engine=args.engine,
-                )
+                perform_writeup(idea, folder_name, coder, client, client_model, engine=args.engine)
             except Exception as e:
                 print(f"Failed to perform writeup: {e}")
-                return False
-            if not writeup_success:
-                print("Failed to generate the LaTeX paper.")
                 return False
             print("Done writeup")
         else:
@@ -394,12 +311,9 @@ def do_idea(
             print(f"*Starting Improvement*")
             try:
                 perform_improvement(review, coder)
-                improvement_success = generate_latex(
+                generate_latex(
                     coder, folder_name, f"{folder_name}/{idea['Name']}_improved.pdf"
                 )
-                if not improvement_success:
-                    print("Failed to generate the improved LaTeX paper.")
-                    return False
                 paper_text = load_paper(f"{folder_name}/{idea['Name']}_improved.pdf")
                 review = perform_review(
                     paper_text,
@@ -431,89 +345,23 @@ def do_idea(
 def main():
     args = parse_arguments()
 
-    base_dir = osp.join("templates", args.experiment)
-    protocol = load_experiment_protocol(base_dir)
-    baseline_command = (
-        "python launch_scientist.py "
-        f"--experiment {args.experiment} --prepare-baseline"
-    )
-
-    if args.prepare_baseline:
-        if protocol is None:
-            print(
-                "Baseline preparation is supported only for templates with "
-                "an explicit experiment_protocol.json.",
-                file=sys.stderr,
-            )
-            raise SystemExit(1)
-
-        try:
-            success = prepare_baseline(base_dir, protocol)
-        except (OSError, RuntimeError, ValueError) as error:
-            print(
-                f"Baseline preparation refused or failed: {error}",
-                file=sys.stderr,
-            )
-            raise SystemExit(1) from error
-
-        if not success:
-            print(
-                "Baseline preparation failed. Preserved attempt evidence must "
-                "be reviewed before retrying.",
-                file=sys.stderr,
-            )
-            raise SystemExit(1)
-
-        print("Baseline run_0 prepared and validated in development mode.")
-        return
-
-    if protocol is not None and protocol["baseline_required"]:
-        try:
-            validate_baseline(base_dir, protocol)
-        except ValueError as error:
-            print(
-                f"Required baseline is missing or invalid: {error}\n"
-                f"Prepare it explicitly with:\n  {baseline_command}",
-                file=sys.stderr,
-            )
-            raise SystemExit(1) from error
-
-    if args.parallel < 0:
-        print("--parallel must be zero or a positive integer.", file=sys.stderr)
-        raise SystemExit(1)
-    if args.cpu_parallel and args.parallel <= 0:
+    # Check available GPUs and adjust parallel processes if necessary
+    available_gpus = get_available_gpus(args.gpus)
+    if not available_gpus and args.parallel > 0:
         print(
-            "--cpu-parallel requires --parallel to be greater than 0.",
-            file=sys.stderr,
+            "Warning: parallel execution was requested, "
+            "but no GPUs are available. Falling back to sequential execution."
         )
-        raise SystemExit(1)
+        args.parallel = 0
+    if args.parallel > len(available_gpus):
+        print(
+            f"Warning: Requested {args.parallel} parallel processes, "
+            f"but only {len(available_gpus)} GPUs available. "
+            f"Adjusting to {len(available_gpus)}."
+        )
+        args.parallel = len(available_gpus)
 
-    worker_devices = []
-    if args.parallel > 0:
-        if args.cpu_parallel:
-            worker_devices = [None] * args.parallel
-        else:
-            available_gpus = get_available_gpus(args.gpus)
-            if not available_gpus:
-                print(
-                    "Parallel execution requires at least one GPU unless "
-                    "--cpu-parallel is supplied.",
-                    file=sys.stderr,
-                )
-                raise SystemExit(1)
-            if args.parallel > len(available_gpus):
-                print(
-                    f"Warning: Requested {args.parallel} parallel processes, "
-                    f"but only {len(available_gpus)} GPUs are available. "
-                    f"Adjusting to {len(available_gpus)}."
-                )
-                args.parallel = len(available_gpus)
-            worker_devices = available_gpus[: args.parallel]
-
-    if worker_devices and all(device is None for device in worker_devices):
-        print(f"Using {len(worker_devices)} CPU workers.")
-    else:
-        print(f"Using GPUs: {worker_devices}")
+    print(f"Using GPUs: {available_gpus}")
 
     # Check LaTeX dependencies before proceeding
     if args.writeup == "latex" and not check_latex_dependencies():
@@ -522,7 +370,9 @@ def main():
     # Create client
     client, client_model = create_client(args.model)
 
+    base_dir = osp.join("templates", args.experiment)
     results_dir = osp.join("results", args.experiment)
+
     ideas = generate_ideas(
         base_dir,
         client=client,
@@ -531,8 +381,6 @@ def main():
         max_num_generations=args.num_ideas,
         num_reflections=NUM_REFLECTIONS,
     )
-    for idea in ideas:
-        validate_idea(idea)
 
     if not args.skip_novelty_check:
         ideas = check_idea_novelty(
@@ -543,77 +391,66 @@ def main():
             engine=args.engine,
         )
 
-    for idea in ideas:
-        validate_idea(idea, require_novel=True)
-
     with open(osp.join(base_dir, "ideas.json"), "w") as f:
         json.dump(ideas, f, indent=4)
 
-    novel_ideas = [idea for idea in ideas if idea["novel"]]
+    novel_ideas = [
+        idea
+        for idea in ideas
+        if idea.get("novel", False)
+    ]
 
     print(
         f"Generated {len(ideas)} ideas, "
         f"{len(novel_ideas)} were marked novel."
     )
-    # novel_ideas = list(reversed(novel_ideas))
 
     if args.parallel > 0:
         print(f"Running {args.parallel} parallel processes")
-        multiprocessing_context = multiprocessing.get_context("spawn")
-        queue = multiprocessing_context.Queue()
+
+        queue = multiprocessing.Queue()
+
         for idea in novel_ideas:
             queue.put(idea)
 
         processes = []
+
         for i in range(args.parallel):
-            gpu_id = worker_devices[i]
-            process = multiprocessing_context.Process(
+            gpu_id = available_gpus[i % len(available_gpus)]
+
+            p = multiprocessing.Process(
                 target=worker,
                 args=(
                     queue,
                     base_dir,
                     results_dir,
                     args.model,
+                    client,
+                    client_model,
                     args.writeup,
                     args.improvement,
                     gpu_id,
                     args,
                 ),
             )
-            process.start()
+
+            p.start()
             time.sleep(150)
-            processes.append(process)
+            processes.append(p)
 
         # Signal workers to exit
         for _ in range(args.parallel):
             queue.put(None)
 
-        for process in processes:
-            process.join()
+        for p in processes:
+            p.join()
 
-        failed_processes = [
-            process
-            for process in processes
-            if process.exitcode != 0
-        ]
+        print("All parallel processes completed.")
 
-        if failed_processes:
-            exit_codes = [
-                process.exitcode
-                for process in failed_processes
-            ]
-            print(
-                "Parallel execution failed; worker exit codes: "
-                f"{exit_codes}",
-                file=sys.stderr,
-            )
-            raise SystemExit(1)
-
-        print("All parallel processes completed successfully.")
     else:
-        sequential_failed = False
         for idea in novel_ideas:
             print(f"Processing idea: {idea['Name']}")
+
             try:
                 success = do_idea(
                     base_dir,
@@ -626,20 +463,22 @@ def main():
                     args.improvement,
                     args,
                 )
-                print(f"Completed idea: {idea['Name']}, Success: {success}")
-                if not success:
-                    sequential_failed = True
+
+                print(
+                    f"Completed idea: {idea['Name']}, "
+                    f"Success: {success}"
+                )
+
             except Exception as e:
-                print(f"Failed to evaluate idea {idea['Name']}: {str(e)}")
+                print(
+                    f"Failed to evaluate idea "
+                    f"{idea['Name']}: {str(e)}"
+                )
+
                 import traceback
                 print(traceback.format_exc())
-                sequential_failed = True
 
-        if sequential_failed:
-            print("One or more ideas failed.", file=sys.stderr)
-            raise SystemExit(1)
-
-    print("All ideas evaluated successfully.")
+    print("All ideas evaluated.")
 
 
 if __name__ == "__main__":

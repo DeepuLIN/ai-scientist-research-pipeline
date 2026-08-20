@@ -6,24 +6,24 @@
         "Interestingness": 9,
         "Feasibility": 8,
         "Novelty": 9,
-        "novel": true
+        "novel": false
     },
     {
-        "Name": "vaccination_strategy_seir",
-        "Title": "Incorporating Vaccination Strategies into SEIR Dynamics",
-        "Experiment": "Modify the seir_eq function to add a vaccination compartment (V). Implement various vaccination strategies with defined vaccination rates (e.g., 0.1% per day) and specify vaccine efficacy duration (e.g., 6 months). Conduct sensitivity analyses to assess how varying vaccination rates and durations affect peak infections and total infections over time. Compare immediate, phased, and delayed vaccination strategies in terms of their effectiveness in controlling the outbreak.",
+        "Name": "budgeted_intervention_timing_seir",
+        "Title": "Optimizing the Timing and Structure of Budget-Constrained Interventions in SEIR Dynamics",
+        "Experiment": "Modify seir_eq so that beta is replaced by a time-dependent beta_schedule(t). Define intervention schedules using a reduction multiplier u(t), including single continuous interventions, delayed interventions, early interventions, and two or more separated pulses. Use beta_schedule(t) = beta0 * (1 - u(t)), with u(t) bounded between 0 and 1. Sweep intervention start day, duration, intensity, and pulse separation while keeping the integrated intervention cost integral(u(t) dt) fixed or approximately fixed. Run odeint for each schedule over an extended horizon and record infected_peak, infected_peak_day, final recovered population, and the intervention cost. Construct heatmaps and Pareto frontiers comparing schedules with equal cost. Repeat the analysis over a grid of beta, latent-period, and infectious-period values and several initial infection levels to test robustness. Identify whether early, late, continuous, or pulsed interventions provide the best reduction in peak infections and cumulative infections under different epidemic regimes.",
         "Interestingness": 9,
-        "Feasibility": 8,
+        "Feasibility": 9,
         "Novelty": 8,
         "novel": true
     },
     {
-        "Name": "dynamic_social_distancing_seir",
-        "Title": "Modeling Dynamic Social Distancing Responses in SEIR Dynamics",
-        "Experiment": "Modify the seir_eq function to include a social distancing factor that reduces the infection rate based on the number of infections. Define three levels of social distancing (mild, moderate, strict) triggered at specific infection thresholds. Analyze the outcomes in terms of peak infections, total infections, and the duration of the epidemic, comparing results with and without these distancing measures.",
+        "Name": "matched_growth_identifiability_seir",
+        "Title": "Same Early Growth, Different Epidemics: Parameter Identifiability in the SEIR Model",
+        "Experiment": "Extend the experiment to simulate many SEIR parameter sets with different latent periods (lp) and infectious periods (ip), while choosing beta so that all parameter sets have the same target early exponential growth rate. Near the disease-free state, use the SEIR characteristic equation (r + 1/lp)(r + 1/ip) = (1/lp) * beta * S0 to calculate beta for a selected growth rate r and initial susceptible population S0. Sweep several target growth rates and plausible lp/ip values, reject parameter sets with invalid or epidemiologically implausible beta values, and simulate each model over a long horizon such as 300\u2013500 days. Record infected_peak, infected_peak_day, final recovered population, epidemic duration, time above selected prevalence thresholds, and the early growth rate estimated directly from the simulated trajectories. Compare trajectories within each matched-growth group using uncertainty bands and pairwise distances. Add an optional synthetic-observation analysis: generate noisy early observations from one parameter set, fit or filter the matched candidate models using only the first 10\u201330 days, and then evaluate the spread of their long-term forecasts. Finally, test which extra summary measurements, such as the exposed-to-infectious ratio, peak timing, or later prevalence observations, most reduce the forecast spread. The main result would quantify how much long-term epidemic uncertainty remains when early growth is known accurately but the latent and infectious periods are not.",
         "Interestingness": 9,
         "Feasibility": 9,
-        "Novelty": 9,
+        "Novelty": 8,
         "novel": true
     }
 ]

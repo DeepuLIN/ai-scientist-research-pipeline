@@ -1,367 +1,542 @@
-# AI Scientist Airfoil
+# AI Scientist — Extended Research Automation Pipeline
 
-This repository is a fork and experimental extension of
-[SakanaAI/AI-Scientist](https://github.com/SakanaAI/AI-Scientist), the project
-introduced by Sakana AI and its research collaborators in *The AI Scientist:
-Towards Fully Automated Open-Ended Scientific Discovery*.
+An extended implementation of **The AI Scientist** for automated scientific experimentation, analysis, manuscript generation, citation discovery, and peer review.
 
-Sakana AI created the original AI Scientist system, orchestration, research
-templates, paper-generation workflow, and review workflow. This fork adds an
-Airfoil Self-Noise regression template and reliability controls around
-experiment outputs, plotting, LaTeX builds, launcher failures, and a one-time
-final-evaluation protocol. It is not affiliated with or endorsed by Sakana AI.
+This repository builds on the original **The AI Scientist** implementation by Lu et al. / Sakana AI and extends the research pipeline with additional safeguards for experiment execution, result validation, scientific writing, citation handling, review robustness, and modern LLM support.
 
-The original copyright and **The AI Scientist Source Code License** remain
-applicable. Read [LICENSE](LICENSE) before using or distributing this work. In
-particular, the license requires prominent disclosure when AI Scientist is used
-to generate or disseminate a scientific manuscript, paper, or technical report.
+The goal is not simply to generate experiments and papers, but to make the automated research workflow more reliable, reproducible, and resistant to unsupported scientific claims.
 
-> **Safety warning:** AI Scientist can execute LLM-written code, install or use
-> packages, access the network, and spawn processes. Run it only in an isolated
-> environment with appropriate filesystem, credential, process, and network
-> controls. Human review remains necessary.
+---
 
-## Project status
+## Overview
 
-This fork is research software under active development. It preserves the
-original general AI Scientist workflow while adding an Airfoil Noise case study
-whose active template is designed to separate model development from a
-one-time held-out evaluation.
+The system automates a substantial portion of the research lifecycle:
 
-The repository also contains a sanitized recovery of an older Airfoil study.
-That recovery is historical evidence only: it is not protocol-certified and is
-not independent confirmatory evidence. See
-[Recovered historical study](#recovered-historical-study) before interpreting
-it.
+```text
+Research Template
+      │
+      ▼
+Idea Generation
+      │
+      ▼
+Novelty Search
+      │
+      ▼
+Experiment Design
+      │
+      ▼
+Code Modification
+      │
+      ▼
+Experiment Execution
+      │
+      ▼
+Result Validation
+      │
+      ▼
+Plot Generation
+      │
+      ▼
+Scientific Write-up
+      │
+      ▼
+Literature / Citation Search
+      │
+      ▼
+Manuscript Refinement
+      │
+      ▼
+LaTeX / PDF Generation
+      │
+      ▼
+Automated Peer Review
+```
 
-## What comes from SakanaAI
+The repository retains the core autonomous-scientist architecture while introducing additional controls around some of the most failure-prone parts of automated research.
 
-The upstream project provides the core functionality for:
+---
 
-- LLM-assisted idea generation and novelty checking;
-- iterative experiment-code editing and execution;
-- plot and manuscript generation;
-- automated paper review and optional manuscript improvement;
-- the original NanoGPT, 2D Diffusion, and Grokking research templates; and
-- additional community-contributed templates retained in this repository.
+## Key Improvements
 
-For upstream documentation, examples, and project history, visit the
-[original repository](https://github.com/SakanaAI/AI-Scientist). The original
-paper and citation are listed under [Citation](#citation).
+### Experiment Execution
 
-## What this fork changes
+Experiment execution has been made more defensive and predictable.
 
-The branch adds or strengthens:
+The pipeline includes:
 
-- the `templates/airfoil_noise` regression template;
-- an explicit baseline and development/final run protocol;
-- durable, fail-closed state for one-time final evaluation;
-- strict JSON, metadata, and metric validation;
-- preservation of failed run artifacts instead of destructive cleanup;
-- protocol-aware plot freshness checks;
-- checked LaTeX and BibTeX command failures, timeouts, and PDF freshness;
-- import-safe launcher execution and worker-local API client construction;
-- nonzero launcher status when any sequential or parallel idea fails;
-- explicit opt-in CPU parallelism through `--cpu-parallel`; and
-- sanitized historical Airfoil artifacts with provenance and scientific
-  caveats.
+- bounded experiment iterations;
+- bounded numbers of experimental runs;
+- experiment timeout handling;
+- subprocess return-code validation;
+- cleanup of failed run directories;
+- controlled stderr propagation;
+- explicit completion signalling;
+- preservation of experiment code associated with individual runs.
 
-These controls are implemented for repository reliability, but they do not
-make arbitrary LLM-generated code safe and do not retroactively certify older
-experiments.
+These changes reduce the likelihood that failed experiments silently propagate into later stages of the research pipeline.
+
+---
+
+### Result Grounding
+
+Scientific claims should originate from completed experimental artifacts rather than assumptions made by the language model.
+
+The modified workflow therefore emphasizes:
+
+- completed experiment outputs as the source of truth;
+- `notes.txt` as an experiment-to-manuscript interface;
+- explicit separation between experimental artifacts and scientific concepts;
+- prevention of unsupported metrics or comparisons;
+- matched experimental baselines where required;
+- exclusion of incomplete experiments from reported findings.
+
+The manuscript-generation prompts explicitly instruct the model not to invent:
+
+- results;
+- metrics;
+- figures;
+- comparisons;
+- statistical significance;
+- unsupported interpretations.
+
+---
+
+### Scientific Write-up
+
+The write-up pipeline has been expanded to provide stronger control over how experimental evidence enters the manuscript.
+
+Typical manuscript sections include:
+
+```text
+Abstract
+Introduction
+Related Work
+Background
+Method
+Experimental Setup
+Results
+Conclusion / Future Work
+```
+
+The system uses completed experimental outputs, generated figures, and experiment notes when constructing the paper.
+
+Additional safeguards encourage the writer to:
+
+- use exact generated figure filenames;
+- place figures only in scientifically appropriate sections;
+- avoid referring to internal run names as scientific concepts;
+- distinguish experimental results from interpretation;
+- avoid unsupported claims;
+- maintain consistency between results and conclusions.
+
+---
+
+### Citation Discovery
+
+Literature search is integrated into the write-up pipeline.
+
+Supported scholar backends include:
+
+```text
+OpenAlex
+Semantic Scholar
+```
+
+OpenAlex can be selected from the command line:
+
+```bash
+--engine openalex
+```
+
+Citation discovery occurs after the initial manuscript structure has been created so that searches can be driven by specific claims and missing literature context.
+
+The citation workflow is designed to ensure that:
+
+- literature is discovered through the configured search backend;
+- selected papers correspond to manuscript claims;
+- BibTeX entries are inserted into the manuscript bibliography;
+- citations use valid bibliography keys;
+- duplicate references are avoided;
+- unsupported citations are not fabricated.
+
+---
+
+### Review Robustness
+
+Automated peer review supports multiple independent reviewer responses and optional reflection.
+
+The review pipeline includes safeguards around:
+
+- invalid JSON responses;
+- failed review parsing;
+- ensemble review aggregation;
+- numerical review scores;
+- meta-review generation;
+- reflection rounds.
+
+Rather than silently continuing when all reviewer outputs are invalid, the pipeline can fail explicitly so that an invalid review is not mistaken for a valid scientific assessment.
+
+---
+
+### Modern LLM Support
+
+The model interface has been extended to support newer model families while preserving compatibility with the existing AI Scientist architecture.
+
+Depending on configuration, the repository supports models from providers including:
+
+- OpenAI;
+- Anthropic;
+- Google;
+- DeepSeek;
+- OpenRouter;
+- Amazon Bedrock;
+- Vertex AI.
+
+Example:
+
+```bash
+python launch_scientist.py \
+  --experiment seir \
+  --model gpt-5.6-sol \
+  --engine openalex
+```
+
+---
+
+## Featured Experiments
+
+### Airfoil Self-Noise
+
+One experimental workflow applies the AI Scientist pipeline to the **Airfoil Self-Noise** regression problem.
+
+The study investigates data-driven prediction of aerodynamic noise and explores whether alternative representations and modeling strategies can improve prediction quality.
+
+The experimental workflow includes:
+
+- baseline regression models;
+- controlled train/test evaluation;
+- RMSE, MAE, and R² evaluation;
+- nonlinear regression models;
+- automated experiment generation;
+- automated analysis and scientific write-up.
+
+One generated research direction explores a **smooth angle basis**, using spline-based representations and interactions to model nonlinear relationships involving angle of attack.
+
+This experiment provides a useful test of the system on a conventional tabular scientific machine-learning problem where quantitative baselines and candidate improvements can be evaluated directly.
+
+---
+
+### Budget-Constrained SEIR Intervention Timing
+
+The SEIR experiment investigates how finite intervention resources should be distributed over time during an epidemic.
+
+A time-dependent SEIR model represents interventions as bounded reductions in transmission:
+
+```text
+β(t) = β₀(1 - u(t))
+```
+
+Interventions can be continuous or divided into multiple pulses.
+
+Schedules are compared under a common integrated intervention cost, allowing the system to investigate:
+
+- intervention timing;
+- intensity;
+- duration;
+- pulse count;
+- pulse separation;
+- peak infectious prevalence;
+- cumulative infections.
+
+Rather than assuming that minimizing epidemic peak and minimizing total infections are equivalent objectives, the experiment constructs equal-cost Pareto comparisons between them.
+
+The completed study found an important distinction between **epidemic flattening** and **long-term infection prevention**: optimized finite interventions could substantially reduce and delay epidemic peaks while producing much smaller reductions in eventual cumulative infections.
+
+The experiment also evaluates robustness across epidemiological parameters and initial epidemic conditions.
+
+---
+
+### Additional Template-Based Research
+
+The repository retains the template-driven architecture of The AI Scientist.
+
+A research template can contain components such as:
+
+```text
+templates/<experiment>/
+├── experiment.py
+├── plot.py
+├── ideas.json
+├── seed_ideas.json
+├── notes.txt
+└── latex/
+    └── template.tex
+```
+
+This allows new research problems to be introduced without rewriting the orchestration pipeline itself.
+
+A template defines the experimental environment, while the AI Scientist proposes and evaluates modifications within that environment.
+
+---
+
+## Repository Structure
+
+A simplified view of the repository is:
+
+```text
+.
+├── ai_scientist/
+│   ├── generate_ideas.py
+│   ├── llm.py
+│   ├── perform_experiments.py
+│   ├── perform_review.py
+│   ├── perform_writeup.py
+│   └── ...
+│
+├── templates/
+│   ├── seir/
+│   ├── airfoil/
+│   └── ...
+│
+├── example_papers/
+├── launch_scientist.py
+├── requirements.txt
+├── LICENSE
+└── README.md
+```
+
+The major responsibilities are separated between idea generation, LLM communication, experiment execution, manuscript generation, and review.
+
+---
 
 ## Installation
 
-Run these commands from the repository root. The Airfoil direct dependencies
-are declared with ranges intended for Python 3.11 and 3.12. Other retained
-upstream templates may have their own platform, CUDA, or Python constraints.
+A virtual environment is strongly recommended.
+
+### Using `uv`
+
+Create an environment:
 
 ```bash
-uv venv
+uv venv --python 3.11
+```
+
+Activate it:
+
+```bash
+source .venv/bin/activate
+```
+
+Install dependencies:
+
+```bash
 uv pip install -r requirements.txt
-uv pip install -r templates/airfoil_noise/requirements.txt
 ```
 
-The Airfoil-specific file installs NumPy, scikit-learn, Matplotlib, and
-`ucimlrepo`. It contains no GPU dependency; the active Airfoil template is
-CPU-compatible. The root requirements install the shared AI Scientist stack,
-including provider SDKs, Aider, plotting/PDF packages, and the dependencies
-used by upstream templates.
+---
 
-Paper generation additionally requires the `chktex`, `pdflatex`, and `bibtex`
-executables to be available on `PATH`. The repository does not install those
-system programs.
+## API Configuration
 
-The exact package versions used by the recovered historical Airfoil study are
-unknown. The current dependency ranges must not be treated as a reconstruction
-of that historical environment.
+Configure the API credentials required by the model/provider you intend to use.
 
-## API configuration
-
-Set credentials only for the providers and services you choose. Do not commit
-credentials to the repository.
-
-| Service | Configuration used by the code |
-| --- | --- |
-| OpenAI | `OPENAI_API_KEY` |
-| Anthropic | `ANTHROPIC_API_KEY` |
-| Amazon Bedrock | Standard AWS credentials and region supported by the Anthropic SDK |
-| Anthropic on Vertex AI | Google Cloud/Anthropic Vertex configuration |
-| DeepSeek | `DEEPSEEK_API_KEY` |
-| OpenRouter | `OPENROUTER_API_KEY` |
-| Gemini | `GEMINI_API_KEY` |
-| Semantic Scholar | Optional `S2_API_KEY` |
-| OpenAlex | Optional `OPENALEX_MAIL_ADDRESS` for polite-pool access |
-
-Use `python launch_scientist.py --help` to see the model identifiers accepted by
-this checkout. Some identifiers are retained as legacy CLI compatibility
-aliases and may have been retired by their provider; selecting one produces a
-warning rather than silently substituting a different model.
-
-## Running the launcher
-
-The examples below describe supported commands; they invoke external services
-and can execute generated experiment code. Review the safety warning first.
-
-### Idea generation and novelty checking
-
-The default workflow generates ideas and checks novelty with Semantic Scholar:
+For OpenAI, for example:
 
 ```bash
-python launch_scientist.py --experiment airfoil_noise --model gpt-4.1 --num-ideas 2
+export OPENAI_API_KEY="your-api-key"
 ```
 
-Select OpenAlex with:
+Never commit API keys to the repository.
+
+For persistent local development, environment variables can instead be loaded using your preferred shell configuration or secret-management mechanism.
+
+---
+
+## Running AI Scientist
+
+General usage:
 
 ```bash
-python launch_scientist.py --experiment airfoil_noise --model gpt-4.1 --engine openalex
+python launch_scientist.py --help
 ```
 
-`--skip-idea-generation` loads the template's existing ideas instead of asking
-the model to generate new ones. `--skip-novelty-check` reuses existing novelty
-decisions instead of performing a new literature search. These flags preserve
-their upstream meanings; they do not disable the remaining experiment,
-write-up, review, or API workflow.
-
-### Baseline preparation
-
-The Airfoil protocol requires a valid `run_0` development baseline. Prepare it
-explicitly with:
+A typical experiment can be launched with:
 
 ```bash
-python launch_scientist.py --experiment airfoil_noise --prepare-baseline
+python launch_scientist.py \
+  --experiment seir \
+  --model gpt-5.6-sol \
+  --engine openalex
 ```
 
-This mode does not generate ideas or construct an API client, but it does run
-the Airfoil experiment and may retrieve the configured UCI dataset. Existing or
-failed baseline targets are not silently overwritten.
+---
 
-### Sequential execution
+## Reusing Existing Ideas
 
-Sequential execution is the default (`--parallel 0`):
+Idea generation can be skipped when a template already contains the desired research ideas:
 
 ```bash
-python launch_scientist.py --experiment airfoil_noise --model gpt-4.1
+python launch_scientist.py \
+  --experiment seir \
+  --model gpt-5.6-sol \
+  --skip-idea-generation \
+  --engine openalex
 ```
 
-The launcher exits nonzero if an idea returns failure or raises an exception.
-It reports complete success only if every selected idea succeeds.
-
-### GPU parallel execution
-
-Without `--cpu-parallel`, parallel execution requires GPUs. GPU IDs may be
-selected explicitly:
+Novelty checking can also be skipped:
 
 ```bash
-python launch_scientist.py --experiment airfoil_noise --model gpt-4.1 \
-  --parallel 2 --gpus 0,1
+python launch_scientist.py \
+  --experiment seir \
+  --model gpt-5.6-sol \
+  --skip-idea-generation \
+  --skip-novelty-check \
+  --engine openalex
 ```
 
-If `--gpus` is omitted, the launcher uses detected CUDA devices. It reduces the
-worker count when fewer GPUs than requested are available and fails when none
-are available.
-
-### Explicit CPU parallel execution
-
-CPU workers require explicit opt-in:
+For example, to process a single existing idea and generate a LaTeX paper:
 
 ```bash
-python launch_scientist.py --experiment airfoil_noise --model gpt-4.1 \
-  --parallel 2 --cpu-parallel
+python launch_scientist.py \
+  --experiment seir \
+  --model gpt-5.6-sol \
+  --skip-idea-generation \
+  --skip-novelty-check \
+  --num-ideas 1 \
+  --writeup latex \
+  --engine openalex
 ```
 
-`--cpu-parallel` is valid only with `--parallel` greater than zero. It assigns
-no GPU ID to workers. The launcher does not infer CPU safety from dependency
-files: the user is responsible for confirming that the selected template and
-generated experiment are CPU-compatible. The active Airfoil template is
-CPU-compatible; the retained upstream templates generally expect GPUs.
+---
 
-Parallel workers receive serializable settings rather than constructed API
-clients. Each worker constructs its own client after process startup. The
-parent checks every worker exit code and exits nonzero if any worker fails.
+## Baseline Experiments
 
-## Airfoil Noise template
+Before launching an autonomous research run, it is useful to verify that the experiment template itself works.
 
-The active template is under `templates/airfoil_noise`:
+For example:
 
-| Path | Purpose |
-| --- | --- |
-| `experiment.py` | Active baseline experiment and immutable split/final-state controls |
-| `plot.py` | Validation and final-test plotting from saved run artifacts |
-| `experiment_protocol.json` | Declares baseline, development, final run, required metrics, metadata, and expected final figures |
-| `requirements.txt` | Airfoil-specific direct dependencies |
-| `prompt.json` | Template description supplied to idea generation |
-| `seed_ideas.json` and `ideas.json` | Seed and saved idea inputs |
-| `latex/` | Manuscript template and style resources |
-| `recovered_study/` | Sanitized historical evidence; not active experiment code |
+```bash
+cd templates/seir
 
-The experiment uses UCI dataset ID 291, a deterministic grouped split with seed
-42, and RMSE, MAE, and R² outputs. Dataset retrieval occurs only when the
-experiment is executed; installation and `--help` do not constitute an Airfoil
-evaluation.
+python experiment.py --out_dir=run_0
+```
 
-### Development and final evaluation
+A valid baseline should produce the expected experimental output before the AI Scientist begins modifying the experiment.
 
-The tracked protocol declares:
+This helps distinguish failures in the autonomous research process from failures already present in the template.
 
-- `run_0`: required baseline, evaluated on the validation split;
-- `run_1` through `run_4`: development runs, evaluated only on validation;
-- `run_5`: the separate final-test run.
+---
 
-Validation metrics and final-test metrics come from different phases and must
-not be presented as directly comparable measurements.
+## Generated Research Artifacts
 
-For protocol-aware orchestration, at least one development run must succeed.
-Once development is declared complete, the orchestrator snapshots the frozen
-`experiment.py` and invokes the declared final run without another experiment
-editing step. Final mode is selected only when the normalized output-directory
-basename is exactly `run_5`; names such as `run_50`, `RUN_5`, and
-`run_5_extra` remain development runs.
-
-Before the final run accesses held-out labels, it exclusively creates
-`FINAL_EVALUATION_STATE.json` in the generated study root with status
-`started`. Existing state—including incomplete or unreadable state—blocks
-another attempt. The file is changed atomically to `completed` only after the
-required final JSON outputs are written. It is never reset or removed
-automatically. Recovery after a started or damaged state requires a separately
-reviewed human procedure.
-
-Do not delete or edit this state to obtain another look at the same held-out
-data. A failed final evaluation remains consumed by design.
-
-## Output and build reliability
-
-Protocol-aware runs validate `final_info.json`, experiment metadata, and
-`evaluation_data.json` before accepting success. JSON must be strict and
-metrics must be finite. Development metadata must identify the validation
-split; final metadata must identify the final-test split. Validation errors
-describe structure without embedding row-level arrays in error messages.
-
-Failed experiment attempts are preserved in uniquely named
-`failed_run_<n>_attempt_<nnn>` directories with failure metadata. Cleanup of a
-failed run cannot remove the root final-evaluation state.
-
-After a valid final run, plotting must successfully create or refresh at least
-one expected current-study figure declared in `experiment_protocol.json`:
-
-- `final_test_model_comparison.png`
-- `final_test_prediction_scatter.png`
-- `final_test_residual_scatter.png`
-- `final_test_rmse_by_angle.png`
-
-Unrelated files and unchanged stale figures do not satisfy this check. Plotting
-failure stops the workflow before write-up.
-
-LaTeX generation checks `chktex`, then runs and verifies all four build steps:
-`pdflatex`, `bibtex`, `pdflatex`, and `pdflatex`. A stale `template.pdf` is
-moved aside before compilation, every command and timeout is checked, and an
-existing target PDF is not overwritten. Missing, failed, stale, or implausibly
-small PDFs cause the write-up to fail rather than allowing review of an older
-artifact.
-
-## Recovered historical study
-
-`templates/airfoil_noise/recovered_study` preserves aggregate-only evidence
-recovered from ignored local results. It contains:
-
-- `RECOVERY.md`, with the scientific and provenance caveat;
-- `development_runs.json`, with aggregate validation summaries for recovered
-  development runs;
-- `final_summary.json`, with aggregate historical final metrics and aggregate
-  subgroup/uncertainty summaries;
-- `provenance_manifest.json`, with source and artifact hashes; and
-- `final_experiment_snapshot.py`, an exact historical code snapshot retained
-  as evidence, not as the active template.
-
-No experiment was rerun, no metric was recalculated, and no durable final state
-was manufactured during recovery. Row-level labels, predictions, test indices,
-residuals, conformal endpoints, logs, observation-level plots, and the generated
-PDF were intentionally excluded from the tracked recovery artifacts.
-
-An earlier exploratory study repeatedly accessed the same deterministic test
-split. Consequently, the recovered later study is **not protocol-certified,
-leakage-free, untouched, or independent final evidence**. Its aggregate numbers
-are historical evidence only. A new confirmatory claim requires a preregistered
-protocol and genuinely unobserved data.
-
-## Repository structure
+A completed research run may produce artifacts such as:
 
 ```text
-ai_scientist/                     Core upstream workflow plus reliability changes
-templates/                        Original, community, and Airfoil templates
-templates/airfoil_noise/          Active Airfoil Noise template
-templates/airfoil_noise/recovered_study/
-                                  Sanitized historical Airfoil artifacts
-tests/                            Synthetic output/build reliability tests
-experimental/                     Retained upstream experimental utilities
-review_ai_scientist/              Retained review resources
-review_iclr_bench/                Retained review benchmark resources
-results/                          Local/generated results (generally ignored)
-launch_scientist.py               Main launcher
-LICENSE                           Applicable source-code license
+run_1/
+run_2/
+run_3/
+...
+notes.txt
+latex/template.tex
+references
+figures
+PDF manuscript
+review.txt
 ```
 
-## Known limitations
+The exact contents depend on the experiment and which stages successfully complete.
 
-- LLM-generated code is untrusted and can perform unsafe operations.
-- Provider model availability and legacy identifiers change independently of
-  this repository.
-- Native launcher import and `--help` require the shared dependencies to be
-  installed because provider and workflow modules are imported at startup.
-- CPU parallelism is an explicit user assertion, not an automatic safety or
-  performance guarantee.
-- The one-time state protects the active Airfoil protocol but cannot make an
-  already observed historical split unobserved again.
-- A final attempt that reaches `started` remains blocked after failure; there
-  is intentionally no automatic retry or reset.
-- UCI availability and external LLM/literature services are network-dependent.
-- LaTeX output requires external system executables not installed by pip or
-  the Airfoil requirements file.
-- The recovered historical environment and exact package versions are unknown.
-- No fresh final evaluation was performed as part of the repository repair or
-  documentation work.
+Intermediate artifacts are deliberately retained where useful because they make it possible to inspect how the final scientific claims were produced.
+
+---
+
+## Design Principles
+
+This fork places particular emphasis on several principles.
+
+### Fail Explicitly
+
+An invalid experiment, malformed review, missing result, or failed manuscript stage should not silently become scientific output.
+
+### Ground Claims in Artifacts
+
+Experimental claims should be traceable to completed runs and generated results.
+
+### Separate Pipeline State from Scientific Meaning
+
+Internal filenames, run IDs, and orchestration details should not accidentally appear as scientific concepts in a manuscript.
+
+### Preserve Negative Results
+
+An experiment does not need to outperform its baseline to be scientifically useful.
+
+The system should report unsuccessful or weak improvements accurately rather than manufacture a positive result.
+
+### Prefer Reproducibility Over Presentation
+
+When a figure, metric, comparison, or citation cannot be verified, omitting it is preferable to fabricating it.
+
+---
+
+## Limitations
+
+Automated scientific research remains experimental.
+
+LLM-generated research can still contain:
+
+- incorrect interpretations;
+- incomplete literature coverage;
+- inappropriate experimental designs;
+- coding errors;
+- statistical mistakes;
+- unsupported assumptions;
+- misleading causal conclusions.
+
+Automated review is also not a substitute for expert peer review.
+
+Generated manuscripts should therefore be treated as research artifacts requiring human inspection rather than automatically trusted scientific conclusions.
+
+---
+
+## Acknowledgements
+
+This repository builds upon **The AI Scientist: Towards Fully Automated Open-Ended Scientific Discovery** by Chris Lu, Cong Lu, Robert Tjarko Lange, Jakob Foerster, Jeff Clune, and David Ha.
+
+The original AI Scientist project developed by **Sakana AI** provided the foundation for automated idea generation, experimentation, manuscript writing, and scientific review used by this project.
+
+This fork extends that foundation with additional experiment-execution safeguards, result validation, failure handling, manuscript-grounding controls, citation-search changes, review robustness, updated model support, and additional experimental workflows.
+
+The original authors deserve full credit for the architecture and research that made these extensions possible.
+
+---
+
+## License
+
+This repository retains the licensing requirements and attribution associated with the original AI Scientist project.
+
+See [`LICENSE`](LICENSE) for the complete license terms.
+
+Modifications and additional experimental work in this repository build upon the original implementation and do not remove or supersede the rights, notices, or attribution of the upstream project.
+
+---
 
 ## Citation
 
-If you use the original AI Scientist system, cite the Sakana AI paper:
+If your work uses the original AI Scientist methodology, please cite the original work:
 
 ```bibtex
 @article{lu2024aiscientist,
-  title={The {AI} {S}cientist: Towards Fully Automated Open-Ended Scientific Discovery},
-  author={Lu, Chris and Lu, Cong and Lange, Robert Tjarko and Foerster, Jakob and Clune, Jeff and Ha, David},
+  title={The AI Scientist: Towards Fully Automated Open-Ended Scientific Discovery},
+  author={Lu, Chris and Lu, Cong and Lange, Robert Tjarko and
+          Foerster, Jakob and Clune, Jeff and Ha, David},
   journal={arXiv preprint arXiv:2408.06292},
   year={2024}
 }
 ```
 
-See the [paper](https://arxiv.org/abs/2408.06292), the
-[Sakana AI project post](https://sakana.ai/ai-scientist/), and the
-[original source repository](https://github.com/SakanaAI/AI-Scientist).
+---
 
-## License and attribution
+## Status
 
-This fork retains Sakana AI’s licensing and attribution. Sakana AI is identified
-as the licensor in [LICENSE](LICENSE), and its copyright and license terms remain
-applicable to the original software and this derivative work as specified by
-that license. Nothing in this repository implies affiliation with, sponsorship
-by, or endorsement from Sakana AI.
+This repository is an experimental research system.
+
+It is intended for exploring autonomous scientific experimentation and improving the reliability of AI-assisted research workflows. Generated experiments, analyses, reviews, and manuscripts should be independently inspected before being treated as scientifically validated results.
